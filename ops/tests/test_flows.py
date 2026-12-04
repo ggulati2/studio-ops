@@ -198,6 +198,30 @@ class Flows(SeededTestCase):
         self.assertContains(r, later.strftime("%-d %b"))
         self.assertNotContains(r, "₹")
 
+    def test_client_report_leave_out_and_delivered_count(self):
+        ca = self.login("ag")
+        films = list(Project.objects.filter(agency=self.agency).exclude(status="closed")[:3])
+        self.assertEqual(len(films), 3)
+        a, b, c = films
+        Project.objects.filter(pk=a.pk).update(status=Project.SENT_AGENCY)        # shows as Delivered on its own
+        url = f"/reports/?agency={self.agency.pk}"
+        ca.post(url, {"pid": [a.pk, b.pk, c.pk], f"stage_{b.pk}": "Delivered", f"hide_{c.pk}": "on"})
+        c.refresh_from_db(); b.refresh_from_db()
+        self.assertTrue(c.client_hidden)
+        self.assertFalse(b.client_hidden)
+        self.assertContains(ca.get(url), "Left out of the report")
+        # a film closed this month no longer counts: only what the report shows as Delivered
+        Project.objects.filter(agency=self.agency, status="closed").update(closed_on=self.today)
+        r = ca.get(f"/reports/print/?agency={self.agency.pk}")
+        self.assertEqual(len(r.context["delivered"]), 2)
+        self.assertEqual({x["p"].pk for x in r.context["delivered"]}, {a.pk, b.pk})
+        shown = {x["p"].pk for x in r.context["open_rows"]} | {x["p"].pk for x in r.context["delivered"]}
+        self.assertNotIn(c.pk, shown)
+        self.assertNotContains(r, f"<b>{c.couple}</b></td><td>{c.deliverable}")
+        # untick: back on the report
+        ca.post(url, {"pid": [c.pk]})
+        c.refresh_from_db(); self.assertFalse(c.client_hidden)
+
     def test_new_project_makes_one_job_per_deliverable(self):
         self.login("ag").post("/projects/new/", {"start_date": str(timezone.localdate()), "couple": "Test Couple", "agency": self.agency.pk, "deliverables": ["Trailer", "Teaser"],
                                                  "deadline": self.today + timedelta(days=20)})

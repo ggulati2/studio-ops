@@ -17,11 +17,12 @@
     {% if agency %}
     <form method="post" class="card tight" style="border:0;padding:0">{% csrf_token %}
       <h3>What the client sees</h3>
-      <p class="small muted" style="margin:0">Change how a film's stage or date reads on the report. Your real status and deadline stay as they are. Blank date = your deadline + {{ buffer }} working days (skips holidays). Edits are remembered.</p>
+      <p class="small muted" style="margin:0">Change how a film's stage or date reads on the report. Your real status and deadline stay as they are. Blank date = your deadline + {{ buffer }} working days (skips holidays). Tick "Leave this film out" to keep a film off the report. <b>Delivered</b> on the report counts the films shown as Delivered (sent to the agency, or set to Delivered here). Edits are remembered.</p>
       {% for r in rows %}
-      <div class="card tight" style="gap:8px;{% if r.edited %}background:var(--red-soft);border-color:var(--red-line){% endif %}">
+      <div class="card tight" style="gap:8px;{% if r.hidden %}opacity:.6{% elif r.edited %}background:var(--red-soft);border-color:var(--red-line){% endif %}">
         <input type="hidden" name="pid" value="{{ r.p.pk }}">
-        <div style="display:flex;justify-content:space-between;gap:8px"><b>{{ r.p }}</b>{% if r.edited %}<span class="small" style="color:var(--red);font-weight:600">Edited for client</span>{% endif %}</div>
+        <div style="display:flex;justify-content:space-between;gap:8px"><b>{{ r.p }}</b>{% if r.hidden %}<span class="small muted" style="font-weight:600">Left out of the report</span>{% elif r.edited %}<span class="small" style="color:var(--red);font-weight:600">Edited for client</span>{% endif %}</div>
+        <label class="inline small"><input type="checkbox" class="check" name="hide_{{ r.p.pk }}" {% if r.hidden %}checked{% endif %}> Leave this film out of the report</label>
         <span class="small muted">Actually: {{ r.p.get_status_display }}{% if r.p.deadline %} · deadline {{ r.p.deadline|date:"j M" }}{% endif %}</span>
         <div class="fields">
           <label>Show stage as<select class="input" name="stage_{{ r.p.pk }}"><option value="">Automatic ({{ r.stage }})</option>{% for s in stages %}<option {% if r.p.client_stage == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>

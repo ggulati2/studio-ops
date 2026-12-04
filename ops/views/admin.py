@@ -672,14 +672,15 @@ def reports(request):
                 p.client_date = date.fromisoformat(raw) if raw else None
             except ValueError:
                 p.client_date = None
-            p.save(update_fields=["client_stage", "client_date"])
+            p.client_hidden = bool(request.POST.get(f"hide_{p.pk}"))
+            p.save(update_fields=["client_stage", "client_date", "client_hidden"])
         messages.success(request, "Client view saved. It will be remembered for the next report.")
         return redirect(f"{request.path}?agency={agency_id}")
     rows = []
     if agency:
         for p in agency.projects.exclude(status=Project.CLOSED).select_related("editor__profile"):
             stage, when = client_view(p, s.report_buffer_days)
-            rows.append({"p": p, "stage": stage, "when": when, "edited": bool(p.client_stage or p.client_date)})
+            rows.append({"p": p, "stage": stage, "when": when, "edited": bool(p.client_stage or p.client_date), "hidden": p.client_hidden})
     return render(request, "founder/reports.html", {"agencies": Agency.objects.filter(active=True), "agency": agency,
                                                   "rows": rows, "stages": Project.CLIENT_STAGES, "buffer": s.report_buffer_days})
 
@@ -690,15 +691,15 @@ def report_print(request):
     today = timezone.localdate()
     agency = Agency.objects.filter(pk=request.GET.get("agency")).first()
     note = request.GET.get("note", "")
-    month = month_start(today)
     if agency:
-        open_rows = []
-        for p in agency.projects.exclude(status=Project.CLOSED).order_by("deadline"):
+        # the films on the report (not the ones left out), as the client sees them; "Delivered"
+        # counts the films this report shows as delivered (sent to the agency, or set to Delivered)
+        open_rows, delivered = [], []
+        for p in agency.projects.exclude(status=Project.CLOSED).filter(client_hidden=False).order_by("deadline"):
             stage, when = client_view(p, s.report_buffer_days)
-            open_rows.append({"p": p, "stage": stage, "when": when})
-        done = agency.projects.filter(status=Project.CLOSED, closed_on__gte=month).order_by("closed_on")
+            (delivered if stage == "Delivered" else open_rows).append({"p": p, "stage": stage, "when": when})
         return render(request, "print/agency_report.html", {
-            "agency": agency, "open_rows": open_rows, "done": done, "note": note, "today": today,
+            "agency": agency, "open_rows": open_rows, "delivered": delivered, "note": note, "today": today,
             "final_checks": sum(1 for r in open_rows if r["stage"] == "Final checks")})
     groups = defaultdict(list)
     for p in Project.objects.exclude(status=Project.CLOSED).select_related("agency", "editor__profile", "drive").order_by("deadline"):

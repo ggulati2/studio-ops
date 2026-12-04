@@ -398,6 +398,7 @@ class Project(models.Model):
     # What the client sees in status reports (overrides; blank = derived)
     client_stage = models.CharField(max_length=30, blank=True, choices=[(s, s) for s in CLIENT_STAGES])
     client_date = models.DateField(null=True, blank=True)
+    client_hidden = models.BooleanField("Leave out of the agency report", default=False)
     # Contract editors: what we pay them for this film (founders only)
     contractor_fee = models.PositiveIntegerField("Pay to contract editor (₹)", default=0,
                                                  help_text="Only for contract editors paid per film.")
