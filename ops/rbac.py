@@ -45,6 +45,7 @@ PERMISSIONS = {
     "payslips.view_own": "See their own payslips (or payments, if on contract)",
     "leaderboard.view": "See the leaderboard",
     "qc.earnings": "See their own QC earnings (films closed from QC)",
+    "addons.use": "Addons: name designs for their films",
 }
 
 _ADMIN_ONLY = {"dashboard.view", "projects.manage", "planner.manage", "deadlines.view", "delivered.view",
@@ -56,7 +57,7 @@ _OWN_WORK = {"work.log_own", "extra.log_own", "payslips.view_own", "leaderboard.
 ROLE_PERMISSIONS = {
     ADMIN: _ADMIN_ONLY | {"drives.manage", "pod.review", "qc.review", "leaderboard.view"},
     TL: _OWN_WORK | {"pod.review"},
-    EDITOR: set(_OWN_WORK),
+    EDITOR: _OWN_WORK | {"addons.use"},
     INTERN: {"work.log_own", "payslips.view_own", "leaderboard.view"},   # no paid extra work
     QC: {"qc.review", "qc.earnings"},
     DRIVE: {"drives.manage"},

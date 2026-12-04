@@ -1,0 +1,48 @@
+/* Addons page only: the wedding fonts for name designs (OFL, see fonts/addons/LICENSE-OFL.txt) */
+@font-face{font-family:"Great Vibes";src:url("fonts/addons/GreatVibes-Regular.woff2") format("woff2");font-display:block}
+@font-face{font-family:"Alex Brush";src:url("fonts/addons/AlexBrush-Regular.woff2") format("woff2");font-display:block}
+@font-face{font-family:"Pinyon Script";src:url("fonts/addons/PinyonScript-Regular.woff2") format("woff2");font-display:block}
+@font-face{font-family:"Parisienne";src:url("fonts/addons/Parisienne-Regular.woff2") format("woff2");font-display:block}
+@font-face{font-family:"Allura";src:url("fonts/addons/Allura-Regular.woff2") format("woff2");font-display:block}
+@font-face{font-family:"Cormorant Garamond";src:url("fonts/addons/CormorantGaramond.woff2") format("woff2");font-weight:300 700;font-display:block}
+@font-face{font-family:"Cinzel";src:url("fonts/addons/Cinzel.woff2") format("woff2");font-weight:400 900;font-display:block}
+@font-face{font-family:"Playfair Display";src:url("fonts/addons/PlayfairDisplay.woff2") format("woff2");font-weight:400 900;font-display:block}
+@font-face{font-family:"Montserrat";src:url("fonts/addons/Montserrat.woff2") format("woff2");font-weight:100 900;font-display:block}
+
+.ad-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.ad-tabs{margin-bottom:4px}
+.ad-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;align-items:end}
+.ad-controls label{display:flex;flex-direction:column;gap:4px;font-size:var(--t-sm);font-weight:500;min-width:0}
+.ad-controls .input{width:100%}
+.ad-and{max-width:110px}
+.ad-opt{display:flex;flex-direction:column;gap:4px}
+.ad-opt .switch-row{display:flex;align-items:center;gap:8px;font-size:var(--t-sm);font-weight:500;cursor:pointer}
+.ad-opt .input[disabled]{opacity:.45}
+.ad-row{display:flex;flex-wrap:wrap;gap:16px 24px;align-items:center}
+.ad-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ad-chip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:5px 12px;font:inherit;font-size:var(--t-sm);cursor:pointer;color:var(--ink);display:inline-flex;align-items:center;gap:6px;transition:border-color .15s,background .15s}
+.ad-chip:hover{border-color:var(--ink)}
+.ad-chip[aria-pressed="true"]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.ad-dot{width:14px;height:14px;border-radius:50%;border:1px solid rgba(0,0,0,.2);display:inline-block}
+.ad-dot.white{background:#fff}.ad-dot.black{background:#141414}.ad-dot.gold{background:linear-gradient(135deg,#a8782e,#f1d79c 50%,#a8782e)}.ad-dot.blush{background:#e8b4b0}
+.ad-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:16px}
+.ad-card{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--card);box-shadow:var(--lift)}
+.ad-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ad-card-head b{font-size:var(--t-sm)}
+.ad-stage{position:relative;aspect-ratio:2/1;border-radius:10px;overflow:hidden;display:grid;place-items:center;transition:background .3s}
+.ad-stage svg{width:100%;height:100%;display:block;transition:opacity .18s ease}
+.ad-stage.fading svg{opacity:.25}
+.ad-stage.bg-dark{background:radial-gradient(ellipse at center,#2b2b2e 0%,#0d0d0f 85%)}
+.ad-stage.bg-light{background:radial-gradient(ellipse at center,#fbf8f3 0%,#ece5da 90%)}
+.ad-stage.bg-footage{background:linear-gradient(120deg,rgba(0,0,0,.25),rgba(0,0,0,.45)),radial-gradient(ellipse at 30% 30%,#c79a6b 0%,#6d4a3a 45%,#2b1f1d 100%)}
+.ad-stage.bg-clear{background-color:#fff;background-image:linear-gradient(45deg,#e7e7e7 25%,transparent 25%),linear-gradient(-45deg,#e7e7e7 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e7e7e7 75%),linear-gradient(-45deg,transparent 75%,#e7e7e7 75%);background-size:22px 22px;background-position:0 0,0 11px,11px -11px,-11px 0}
+.ad-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ad-actions .grow{flex:1}
+.ad-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:var(--t-sm)}
+.ad-note{margin:0}
+@media (prefers-reduced-motion:reduce){.ad-stage,.ad-stage svg{transition:none}}
+.ad-sample{position:absolute;left:10px;bottom:8px;font-size:11px;letter-spacing:.04em;color:rgba(255,255,255,.75);background:rgba(0,0,0,.35);padding:2px 8px;border-radius:999px}
+.ad-stage.bg-light .ad-sample,.ad-stage.bg-clear .ad-sample{color:#444;background:rgba(255,255,255,.7)}
+[data-namedesign].no-date .ad-opt [name=fmt],[data-namedesign].no-date .ad-opt .dp,[data-namedesign].no-place .ad-opt [name=place]{opacity:.55}
+.ad-controls .ad-opt .switch-row{flex-direction:row;align-items:center;justify-content:flex-start;gap:8px}
+.ad-opt .switch-row input{margin:0;width:16px;height:16px;accent-color:var(--ink)}

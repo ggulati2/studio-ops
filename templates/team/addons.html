@@ -1,0 +1,52 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Addons{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'addons.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="head ad-head"><div><h1>Addons</h1><p>Little tools for your films. Everything is made right here in your browser.</p></div></div>
+<nav class="seg ad-tabs" aria-label="Addons"><a href="{% url 'addons' %}" class="on" aria-current="page">Name designs</a></nav>
+
+<div class="col-stack" data-namedesign data-fonts="{{ fonts_json }}">
+  <section class="card">
+    <div class="title"><h2>Name design</h2><span class="small muted">Type the names: four designs appear below, live.</span></div>
+    {% if couples %}<div class="ad-chips" aria-label="Your films"><span class="small muted">Your films:</span>
+      {% for c in couples %}<button type="button" class="ad-chip" data-couple data-a="{{ c.a }}" data-b="{{ c.b }}" data-date="{{ c.date }}">{{ c.label }}</button>{% endfor %}</div>{% endif %}
+    <div class="ad-controls">
+      <label>First name<input class="input" name="a" maxlength="30" placeholder="Ananya" autocomplete="off" data-in></label>
+      <label class="ad-and">Joined by<select class="input" name="join" data-in><option value="&amp;">&amp;</option><option value="and">and</option><option value="weds">weds</option><option value="♥">♥</option></select></label>
+      <label>Second name<input class="input" name="b" maxlength="30" placeholder="Rohit" autocomplete="off" data-in></label>
+    </div>
+    <div class="ad-controls">
+      <div class="ad-opt"><label class="switch-row"><input type="checkbox" name="show_date" data-in data-toggle="date"> Add the date</label>
+        <input class="input" type="date" name="date" data-in aria-label="Wedding date"></div>
+      <div class="ad-opt"><label class="switch-row" for="ad-fmt">Date style</label>
+        <select class="input" id="ad-fmt" name="fmt" data-in>
+          <option value="dots">12 · 12 · 2026</option><option value="long">12th December 2026</option><option value="month">December 12, 2026</option><option value="short">12.12.26</option></select></div>
+      <div class="ad-opt"><label class="switch-row"><input type="checkbox" name="show_place" data-in data-toggle="place"> Add the place</label>
+        <input class="input" name="place" maxlength="40" placeholder="Udaipur" data-in aria-label="Place"></div>
+    </div>
+    <div class="ad-row">
+      <div class="ad-chips" role="group" aria-label="Colour"><span class="small muted">Colour</span>
+        <button type="button" class="ad-chip" data-color="gold" aria-pressed="true"><span class="ad-dot gold"></span>Gold</button>
+        <button type="button" class="ad-chip" data-color="white" aria-pressed="false"><span class="ad-dot white"></span>White</button>
+        <button type="button" class="ad-chip" data-color="black" aria-pressed="false"><span class="ad-dot black"></span>Black</button>
+        <button type="button" class="ad-chip" data-color="blush" aria-pressed="false"><span class="ad-dot blush"></span>Blush</button></div>
+      <div class="ad-chips" role="group" aria-label="Preview on"><span class="small muted">Preview on</span>
+        <button type="button" class="ad-chip" data-bg="dark" aria-pressed="true">Dark</button>
+        <button type="button" class="ad-chip" data-bg="footage" aria-pressed="false">Footage</button>
+        <button type="button" class="ad-chip" data-bg="light" aria-pressed="false">Light</button>
+        <button type="button" class="ad-chip" data-bg="clear" aria-pressed="false">See-through</button></div>
+      <button type="button" class="btn" data-shuffle>✦ More options</button>
+    </div>
+  </section>
+
+  <div class="ad-grid" data-cards>
+    {% for key, label in styles %}<article class="ad-card" data-card="{{ key }}">
+      <div class="ad-card-head"><b>{{ label }}</b><span class="small muted" data-variant-name></span></div>
+      <div class="ad-stage bg-dark" data-stage><span class="ad-empty">Type the names above</span></div>
+      <div class="ad-actions"><button type="button" class="btn sm ghost" data-next title="Another look for this style">↻ Another look</button><span class="grow"></span>
+        <button type="button" class="btn sm" data-dl="svg">SVG</button><button type="button" class="btn sm dark" data-dl="png">Download PNG</button></div>
+    </article>{% endfor %}
+  </div>
+  <p class="small muted ad-note">PNG: see-through background, 4K wide, ready to drop into Premiere. SVG: sharp at any size (After Effects, browsers). Fonts are free to use in client work (SIL Open Font License).</p>
+</div>
+{% endblock %}

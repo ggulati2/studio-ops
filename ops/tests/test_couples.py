@@ -2434,3 +2434,37 @@ class EditorSetsFootage(SeededTestCase):
         self.assertEqual(self.login("drives").post(f"/my-jobs/{self.p.pk}/footage/", {"footage": self.d.pk}).status_code, 403)
         other.refresh_from_db()
         self.assertIsNone(other.drive_id)
+
+
+class AddonsNameDesigns(SeededTestCase):
+    """Addons: editors (only) get name designs for their films; everything is drawn in the browser."""
+
+    def test_editors_only_with_their_couples(self):
+        from django.contrib.auth import get_user_model
+        from ops.models import Couple
+        ed = get_user_model().objects.get(username="pratik")
+        p = Project.objects.create(couple="Ananya & Rohit", deliverable="Teaser", agency=Agency.objects.get(code="BRC"),
+                                   editor=ed, start_date=timezone.localdate())
+        Couple.objects.filter(pk=p.client_id).update(wedding_date="2026-12-12")
+        c = self.login("pratik")
+        self.assertIn("Addons", [i[0] for i in c.get("/today/").context["nav_items"]])
+        r = c.get("/addons/")
+        self.assertContains(r, "Name design")
+        self.assertContains(r, 'data-a="Ananya" data-b="Rohit" data-date="2026-12-12"')
+        for key in ("monogram", "script", "classic", "modern"):
+            self.assertContains(r, f'data-card="{key}"')
+        self.assertContains(r, "/static/addons.")
+        self.assertContains(r, "GreatVibes-Regular")            # the fonts the downloads carry inside
+        for who, home in (("ag", "/dashboard/"), ("nikhil", "/pod/"), ("qc", "/qc/"), ("drives", "/drives/")):
+            other = self.login(who)                               # founders, team leads, QC, drive desk: no
+            self.assertEqual(other.get("/addons/").status_code, 403, who)
+            self.assertNotIn("Addons", [i[0] for i in other.get(home).context["nav_items"]], who)
+
+    def test_fonts_are_in_the_app(self):
+        from pathlib import Path
+        from django.conf import settings
+        d = Path(settings.BASE_DIR) / "static" / "fonts" / "addons"
+        for f in ("GreatVibes-Regular", "AlexBrush-Regular", "PinyonScript-Regular", "Parisienne-Regular", "Allura-Regular",
+                  "CormorantGaramond", "Cinzel", "PlayfairDisplay", "Montserrat"):
+            self.assertTrue((d / f"{f}.woff2").exists(), f)
+        self.assertIn("SIL OPEN FONT LICENSE", (d / "LICENSE-OFL.txt").read_text().upper())

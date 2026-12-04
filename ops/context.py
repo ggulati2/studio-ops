@@ -12,6 +12,7 @@ MENU = [
     ("My month", "my_month", "work.log_own", "calendar"),
     ("My leave", "my_leave", "work.log_own", "plane"),
     ("My jobs", "my_jobs", "work.log_own", "film"),
+    ("Addons", "addons", "addons.use", "wand"),
     ("QC dashboard", "qc_queue", "qc.review", "check"),
     ("AutoCheck", "autocheck_home", "qc.review", "spark"),
     ("My earnings", "qc_earnings", "qc.earnings", "wallet"),
