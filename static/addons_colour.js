@@ -1,7 +1,8 @@
 /* Addons · Colour first round. The editor drops in an exported teaser / trailer / highlight; it
-   never leaves the computer (played from a local blob: URL). We find every shot, measure each
-   one (brightness spread, colour cast on neutral areas, skin, saturation), group shots of the
-   same scene, and work out a first correction per shot as Lumetri Basic Correction values.
+   never leaves the computer (played from a local blob: URL). We find every shot, read three
+   frames of each, group shots of the same scene, then match every shot to one look (the film's
+   own, made healthy, or a reference shot the editor picks): each shot's Lumetri Basic
+   Correction values are solved until its picture lands on the target, so shots end up alike.
    The preview shows it (with the agency LUT on top); the grade file it downloads is applied in
    Premiere by the Red Wed Grade panel as real, editable Lumetri settings on each clip.
    No inline JS (CSP). */
@@ -12,7 +13,7 @@
   var $ = function (s) { return root.querySelector(s); };
   var csrf = root.getAttribute("data-csrf"), lutUrl = root.getAttribute("data-lut-url");
   var luts = JSON.parse(root.getAttribute("data-luts") || "[]");
-  var state = {file: null, dur: 0, shots: [], sel: 0, lut: null, lutName: "", nudge: {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0, lutmix: 100}};
+  var state = {file: null, dur: 0, shots: [], sel: 0, lut: null, lutName: "", nudge: {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0, lutmix: 100}, mood: 30, hero: null, groups: null};
   function say(t, l) { if (window.StudioToast) window.StudioToast(t, {level: l || "info"}); }
   function tc(s) { s = Math.max(0, s); var m = Math.floor(s / 60), x = s - m * 60; return m + ":" + (x < 10 ? "0" : "") + x.toFixed(1); }
 
@@ -121,13 +122,19 @@
     var shots = [];
     for (var q = 1; q < cuts.length; q++) if (cuts[q] - cuts[q - 1] >= 0.3) shots.push({start: cuts[q - 1], end: cuts[q]});
     var W = 320, H = 180, fc = doc.createElement("canvas"); fc.width = W; fc.height = H; var fg = fc.getContext("2d", {willReadFrequently: true});
+    var PW = 96, PH = 54, pc = doc.createElement("canvas"); pc.width = PW; pc.height = PH * 3; var pg = pc.getContext("2d", {willReadFrequently: true});
     for (var si = 0; si < shots.length; si++) {
-      var sh = shots[si];
-      await seek(v, sh.start + (sh.end - sh.start) * 0.5);
-      fg.drawImage(v, 0, 0, W, H);
-      sh.img = fg.getImageData(0, 0, W, H);
-      sh.stats = measure(sh.img);
-      if (si % 5 === 0) progress(0.65 + 0.33 * si / shots.length, "Measuring shot " + (si + 1) + " of " + shots.length + "…");
+      var sh = shots[si], len = sh.end - sh.start, at = len > 0.9 ? [0.25, 0.5, 0.75] : [0.5, 0.5, 0.5];
+      pg.clearRect(0, 0, PW, PH * 3);
+      for (var fi = 0; fi < 3; fi++) {               // three moments of the shot: one odd frame doesn't decide its grade
+        if (fi === 0 || at[fi] !== at[fi - 1]) await seek(v, sh.start + len * at[fi]);
+        if (fi === 1) { fg.drawImage(v, 0, 0, W, H); sh.img = fg.getImageData(0, 0, W, H); }
+        pg.drawImage(v, 0, PH * fi, PW, PH);
+      }
+      sh.probe = pg.getImageData(0, 0, PW, PH * 3);
+      sh.stats = measure(sh.probe);
+      sh.sig = signature(sh.probe, PW, PH);
+      if (si % 5 === 0) progress(0.65 + 0.3 * si / shots.length, "Measuring shot " + (si + 1) + " of " + shots.length + "…");
     }
     var url = v.src; v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url);
     return shots;
@@ -166,53 +173,181 @@
             dark: dark / N, bright: bright / N, sat: satSum / N, skin: skinN > N * 0.01 ? {cr: skinCr / skinN, cb: skinCb / skinN, share: skinN / N} : null};
   }
 
-  /* ---------------- first-round correction (Lumetri Basic Correction values) ---------------- */
+  /* ---------------- matching every shot to one look ----------------
+     Each shot gets a target (the film's look, or the hero shot's), and its Lumetri values are
+     solved until its picture lands there: same middle brightness, same contrast, same colour on
+     neutral things, same saturation. Measured on the result, so shots from different cameras or
+     light end up alike. "Keep scene mood" lets whole scenes stay a little darker / warmer. */
   function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
-  function correct(s) {
-    var night = s.p50 < 0.2 && s.p99 > 0.55, target = night ? 0.26 : 0.43;
-    var c = {};
-    c.exposure = clamp(Math.log(target / Math.max(0.03, s.p50)) / Math.LN2 * 0.65, -1.5, 1.5);
-    c.temperature = 0; c.tint = 0;              // set film-wide in balance(): shots are matched to the film
-    var range = s.p99 - s.p1;
-    c.contrast = range < 0.6 ? clamp((0.75 - range) * 80, 0, 28) : range > 0.97 && s.dark > 0.05 ? -10 : 0;
-    c.highlights = s.p99 > 0.96 ? -clamp((s.p99 - 0.9) * 450, 0, 60) : s.p95 < 0.7 && !night ? clamp((0.75 - s.p95) * 120, 0, 25) : 0;
-    c.whites = s.bright > 0.01 ? -clamp(s.bright * 900, 0, 35) : s.p99 < 0.85 && !night ? clamp((0.92 - s.p99) * 150, 0, 25) : 0;
-    c.shadows = s.dark > 0.04 ? clamp(s.dark * 200, 0, 30) : 0;
-    c.blacks = s.dark > 0.04 ? clamp(s.dark * 250, 0, 35) : s.p1 > 0.07 ? -clamp((s.p1 - 0.05) * 200, 0, 25) : 0;
-    c.saturation = clamp(100 * Math.pow(0.32 / Math.max(0.08, s.sat), 0.55), 82, 130);
-    return c;
-  }
-  /* White balance for the whole film: weddings are warm on purpose (mehendi, golden hour), so
-     a first round doesn't "neutralise" every shot. It brings each shot to the film's own colour
-     (that's what fixes colour jumps), and only corrects the whole film when it's clearly off. */
   function median(a) { var s = a.slice().sort(function (x, y) { return x - y; }); return s.length ? s[Math.floor(s.length / 2)] : 0; }
-  function balance(shots) {
-    var cast = function (s) { var m = (s.R + s.G + s.B) / 3 || 1; return {t: (s.B - s.R) / m, g: (s.G - (s.R + s.B) / 2) / m}; };
-    var cs = shots.map(function (sh) { return cast(sh.stats); });
-    var refT = median(cs.map(function (c) { return c.t; })), refG = median(cs.map(function (c) { return c.g; }));
-    var exT = refT - clamp(refT, -0.24, 0.03), exG = refG - clamp(refG, -0.03, 0.04);     // the film as a whole too blue / orange / green
-    shots.forEach(function (sh, i) {
-      var c = cs[i];
-      var trust = clamp(sh.stats.p50 / 0.3, 0.3, 1);              // dark shots: colour readings are less reliable
-      sh.base.temperature = clamp(((c.t - refT) * 120 + exT * 120) * trust, -35, 35);
-      sh.base.tint = clamp(((c.g - refG) * 140 + exG * 140) * trust, -30, 30);
-      var sk = sh.stats.skin;                                    // skin far too orange / red: pull back a little
-      if (sk && sk.cr > 160) sh.base.temperature = clamp(sh.base.temperature - (sk.cr - 160) * 1.0, -35, 35);
-    });
-  }
   var KEYS = ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation"];
-  function group(shots) {                // shots of the same scene look alike: blend each toward its scene
+  function signature(img, w, h) {        // layout of light and colour, blind to exposure and white balance
+    var d = img.data, out = [], bw = w / 8, bh = h / 4;
+    for (var f = 0; f < 3; f++) for (var by = 0; by < 4; by++) for (var bx = 0; bx < 8; bx++) {
+      var Y = 0, n = 0;
+      for (var y = Math.floor(f * h + by * bh); y < Math.floor(f * h + (by + 1) * bh); y += 2) for (var x = Math.floor(bx * bw); x < Math.floor((bx + 1) * bw); x += 2) {
+        var p = (y * w + x) * 4; Y += 0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2]; n++;
+      }
+      out.push(Math.log(1 + Y / n));
+    }
+    var m = out.reduce(function (t, x) { return t + x; }, 0) / out.length, sd = Math.sqrt(out.reduce(function (t, x) { return t + (x - m) * (x - m); }, 0) / out.length) || 1;
+    return out.map(function (x) { return (x - m) / sd; });
+  }
+  function corr(a, b) { var s = 0; for (var i = 0; i < a.length; i++) s += a[i] * b[i]; return s / a.length; }
+  /* what we steer: computed on the shot's own "should be neutral" pixels (chosen once, from the
+     original), so the colour reading moves smoothly as the values change */
+  /* Colour is read in linear light as log ratios (blue:red for temperature, green:magenta for
+     tint), always on the same pixels of the shot. White balance is a multiplier per channel, so
+     the values that move a shot's colour by a given amount are worked out directly (wbFor); a
+     few rounds take care of what contrast and saturation do to the colour on top. */
+  function masks(img) {                  // midtones; and among them, the things that turn grey once the overall cast is taken out
+    var d = img.data, N = d.length / 4, aR = 0, aG = 0, aB = 0, am = 0, i;
+    for (i = 0; i < N; i++) { var Y = 0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2]; if (Y > 38 && Y < 230) { aR += d[i * 4]; aG += d[i * 4 + 1]; aB += d[i * 4 + 2]; am++; } }
+    var mm = (aR + aG + aB) / 3 / Math.max(1, am), gR = mm / (aR / Math.max(1, am) || 1), gG = mm / (aG / Math.max(1, am) || 1), gB = mm / (aB / Math.max(1, am) || 1), grey = [], mid = [];
+    for (i = 0; i < N; i++) {
+      var r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], Y2 = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (Y2 <= 12 || Y2 >= 243) continue;
+      mid.push(i);
+      if (Y2 <= 38 || Y2 >= 230) continue;
+      var cr = r * gR, cg = g * gG, cb = b * gB;
+      if (Math.max(cr, cg, cb) - Math.min(cr, cg, cb) < 20) grey.push(i);
+    }
+    return {mid: mid.length > N * 0.05 ? mid : null, grey: grey.length > N * 0.03 ? grey : null};
+  }
+  function colour(img, list) {
+    if (!list) return {t: 0, g: 0};
+    var d = img.data, R = 0, G = 0, B = 0;
+    for (var j = 0; j < list.length; j++) { var q = list[j] * 4; R += LIN[d[q]]; G += LIN[d[q + 1]]; B += LIN[d[q + 2]]; }
+    R = R || 1e-6; G = G || 1e-6; B = B || 1e-6;
+    return {t: Math.log(B / R), g: Math.log(G / Math.sqrt(R * B))};
+  }
+  function look(img) {                   // p50, p5, contrast spread, saturation (of the picture as it would come out)
+    var d = img.data, N = d.length / 4, hist = new Uint32Array(64), sat = 0, i;
+    for (i = 0; i < N; i++) {
+      var r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      hist[(0.2126 * r + 0.7152 * g + 0.0722 * b) >> 2]++; sat += mx > 5 ? (mx - mn) / mx : 0;
+    }
+    function pct(p) { var t = N * p, acc = 0; for (var k = 0; k < 64; k++) { var h = hist[k]; if (acc + h >= t) return (k + (t - acc) / Math.max(1, h)) / 64; acc += h; } return 1; }
+    var p5 = pct(0.05);
+    return {p50: pct(0.5), p5: p5, spread: pct(0.95) - p5, sat: sat / N};
+  }
+  function colourShift(v) {              // what these temperature / tint values do to the log ratios (as render() applies them)
+    var wt = v.temperature * 0.0035, wm = v.tint * 0.003;
+    return {t: Math.log((1 - wt) / (1 + wt)), g: Math.log((1 - wm) / Math.sqrt((1 - wt) * (1 + wt)))};
+  }
+  function wbFor(dt, dg) {               // the temperature / tint values that shift the log ratios by dt, dg
+    var wt = clamp((1 - Math.exp(dt)) / (1 + Math.exp(dt)), -50 * 0.0035, 50 * 0.0035);
+    var wm = clamp(1 - Math.exp(dg) * Math.sqrt(1 - wt * wt), -30 * 0.003, 30 * 0.003);
+    return {temperature: wt / 0.0035, tint: wm / 0.003};
+  }
+  function scenes(shots) {               // shots of the same moment: the same layout (any exposure or colour), or the same light and colour
     var groups = [];
     shots.forEach(function (sh) {
-      var s = sh.stats, f = [s.p50, s.R / (s.G || 1), s.B / (s.G || 1), s.sat];
-      var best = null, bd = 1e9;
-      groups.forEach(function (gp) { var dd = 0; for (var k = 0; k < 4; k++) dd += Math.abs(gp.f[k] - f[k]) * (k === 0 ? 2 : 1); if (dd < bd) { bd = dd; best = gp; } });
-      if (best && bd < 0.16) { best.list.push(sh); for (var k = 0; k < 4; k++) best.f[k] = best.f[k] * 0.8 + f[k] * 0.2; sh.group = best.id; }
-      else { var g2 = {id: groups.length, f: f.slice(), list: [sh]}; groups.push(g2); sh.group = g2.id; }
+      var best = null, bs = 0;
+      groups.forEach(function (gp) {
+        var c = gp.list.reduce(function (t, o) { return t + corr(o.sig, sh.sig); }, 0) / gp.list.length, o = gp.list[0].in, x = sh.in;
+        var near = Math.abs(o.p50 - x.p50) < 0.05 && Math.abs(o.nt - x.nt) < 0.11 && Math.abs(o.ng - x.ng) < 0.066 && Math.abs(o.sat - x.sat) < 0.05 && Math.abs(o.spread - x.spread) < 0.08;
+        var score = c > 0.82 ? c : near ? 0.81 : 0;
+        if (score > bs) { bs = score; best = gp; }
+      });
+      if (best) best.list.push(sh); else groups.push({list: [sh]});
     });
+    groups.forEach(function (gp, i) {
+      gp.list.forEach(function (sh) { sh.group = i; });
+      gp.in = {}; ["p50", "p5", "spread", "t", "g", "nt", "ng", "sat"].forEach(function (k) { gp.in[k] = median(gp.list.map(function (sh) { return sh.in[k]; })); });
+    });
+    return groups;
+  }
+  function tones(sh) {                   // highlight / shadow recovery from the original, smooth (no jumps between similar shots)
+    var s = sh.stats;
+    return {highlights: -clamp((s.p99 - 0.92) * 500, 0, 45), whites: -clamp(s.bright * 800, 0, 30), shadows: clamp((s.dark - 0.02) * 250, 0, 25), blacks: 0};
+  }
+  var PROBE_OUT = {};
+  function measureWith(sh, v) {
+    var o = PROBE_OUT[sh.probe.width + "x" + sh.probe.height] || (PROBE_OUT[sh.probe.width + "x" + sh.probe.height] = new ImageData(sh.probe.width, sh.probe.height));
+    render(sh.probe, v, o, true);
+    var m = look(o), mc = colour(o, sh.masks.mid), gc = colour(o, sh.masks.grey || sh.masks.mid);
+    m.t = mc.t; m.g = mc.g; m.nt = gc.t; m.ng = gc.g;       // colour as it finally comes out (contrast and saturation move it a little too)
+    return m;
+  }
+  var STEER = [["exposure", "p50", 0.15, -1.5, 1.5], ["contrast", "spread", 6, -30, 35], ["blacks", "p5", 8, -30, 30], ["saturation", "sat", 8, 65, 140]];
+  function solve(sh, tgt) {
+    var wb = wbFor(tgt.t - sh.in.t, tgt.g - sh.in.g);
+    var v = {temperature: wb.temperature, tint: wb.tint, exposure: 0, contrast: 0, saturation: 100}, tn = tones(sh);
+    Object.keys(tn).forEach(function (k) { v[k] = tn[k]; });
+    for (var it = 0; it < 4; it++) {
+      STEER.forEach(function (st) {
+        var key = st[0], mk = st[1], h = st[2];
+        var f0 = measureWith(sh, v)[mk];
+        v[key] += h; var f1 = measureWith(sh, v)[mk]; v[key] -= h;
+        var slope = (f1 - f0) / h;
+        if (Math.abs(slope) < 1e-6) return;
+        v[key] = clamp(v[key] + clamp((tgt[mk] - f0) / slope, -(st[4] - st[3]) / 3, (st[4] - st[3]) / 3) * 0.9, st[3], st[4]);
+      });
+      var out = measureWith(sh, v), cs = colourShift(v), w2 = wbFor(cs.t + (tgt.t - out.t), cs.g + (tgt.g - out.g));
+      v.temperature = w2.temperature; v.tint = w2.tint;
+    }
+    return v;
+  }
+  function aim(shots, groups, hero) {     // each shot's target
+    var mood = state.mood / 100, film = {}, ref, from, hs = hero && groups[hero.group];
+    ["p50", "p5", "spread", "nt", "ng", "sat"].forEach(function (k) { film[k] = median(shots.map(function (sh) { return sh.in[k]; })); });
+    if (hero) { ref = measureWith(hero, hero.base); from = hs.in; }
+    else {
+      from = film;
+      ref = {                                          // a healthy version of the film's own look
+        p50: clamp(0.43 * 0.6 + film.p50 * 0.4, 0.34, 0.48),
+        p5: clamp(0.06 * 0.5 + film.p5 * 0.5, 0.03, 0.1),
+        spread: clamp(0.72 * 0.6 + film.spread * 0.4, 0.6, 0.82),
+        nt: film.nt - (film.nt - clamp(film.nt, -0.66, 0.05)) * 0.5,   // keep the film's warmth; only half-correct a film that is clearly too blue / orange
+        ng: film.ng - (film.ng - clamp(film.ng, -0.09, 0.066)) * 0.5,
+        sat: clamp(0.3 * 0.5 + film.sat * 0.5, 0.2, 0.42)};
+    }
+    var rel = function (k, lo) { return function (sc) { return Math.pow(Math.max(lo, sc[k]) / Math.max(lo, from[k]), mood * 0.6); }; };
     groups.forEach(function (gp) {
-      var avg = {}; KEYS.forEach(function (k) { avg[k] = gp.list.reduce(function (t, sh) { return t + sh.base[k]; }, 0) / gp.list.length; });
-      gp.list.forEach(function (sh) { KEYS.forEach(function (k) { sh.base[k] = sh.base[k] * 0.4 + avg[k] * 0.6; }); });
+      var sc = gp.in, tr = clamp(sc.p50 / 0.25, 0.35, 1);
+      if (hero && gp === hs) gp.aim = {t: ref.t, g: ref.g};    // the hero's own scene: exactly the hero's colour
+      else {
+        // how far the scene's neutrals should move (all of it, or part in dark scenes), applied to the scene as a whole.
+        // Warm décor or a red stage isn't a cast: a scene moves a limited way, and less when little in it is truly grey.
+        var wantT = ref.nt + (sc.nt - from.nt) * mood, wantG = ref.ng + (sc.ng - from.ng) * mood;
+        var sure = gp.list.filter(function (sh) { return sh.masks.grey; }).length / gp.list.length * 0.5 + 0.5;
+        gp.aim = {t: sc.t + clamp((wantT - sc.nt) * tr * sure, -0.45, 0.45), g: sc.g + clamp((wantG - sc.ng) * tr * sure, -0.15, 0.15)};
+      }
+      gp.aim.p50 = clamp(ref.p50 * rel("p50", 0.02)(sc), 0.18, 0.55);
+      gp.aim.p5 = clamp(ref.p5 * rel("p5", 0.01)(sc), 0.0, 0.16);
+      gp.aim.spread = clamp(ref.spread * rel("spread", 0.05)(sc), 0.45, 0.9);
+      gp.aim.sat = clamp(ref.sat * rel("sat", 0.03)(sc), 0.12, 0.5);
+      var sk = gp.list.map(function (sh) { return sh.stats.skin && sh.stats.skin.cr; }).filter(Boolean);
+      if (sk.length && median(sk) > 160) gp.aim.t += (median(sk) - 160) * 0.009;   // skin far too orange / red
+    });
+    shots.forEach(function (sh) {
+      var a = groups[sh.group].aim, tr = clamp(sh.stats.p50 / 0.2, 0.4, 1);         // a very dark frame: its colour reading is shaky
+      sh.target = {p50: a.p50, p5: a.p5, spread: a.spread, sat: a.sat, t: sh.in.t + (a.t - sh.in.t) * tr, g: sh.in.g + (a.g - sh.in.g) * tr};
+    });
+  }
+  function grade(hero) {
+    var shots = state.shots;
+    shots.forEach(function (sh) {
+      if (sh.in) return;
+      sh.masks = masks(sh.probe);
+      var all = look(sh.probe), mc = colour(sh.probe, sh.masks.mid), gc = colour(sh.probe, sh.masks.grey || sh.masks.mid);
+      all.t = mc.t; all.g = mc.g; all.nt = gc.t; all.ng = gc.g; sh.in = all;
+    });
+    var groups = state.groups || (state.groups = scenes(shots));
+    aim(shots, groups, hero);
+    shots.forEach(function (sh) { if (sh !== hero) sh.base = solve(sh, sh.target); });
+    // shots of one scene first match each other: where some couldn't reach the aim (a value at its
+    // limit), the scene aims at what all of them reached instead, and they're solved again
+    groups.forEach(function (gp) {
+      var list = gp.list.filter(function (sh) { return sh !== hero; });
+      if (gp.list.length < 2 || !list.length) return;
+      var got = gp.list.map(function (sh) { return measureWith(sh, sh.base); }), aim = {};
+      ["p50", "p5", "spread", "sat", "t", "g"].forEach(function (k) {
+        aim[k] = hero && hero.group === gp.list[0].group ? got[gp.list.indexOf(hero)][k] : median(got.map(function (x) { return x[k]; }));
+      });
+      var off = gp.list.some(function (sh, i) { return Math.abs(got[i].t - aim.t) > 0.03 || Math.abs(got[i].g - aim.g) > 0.02 || Math.abs(got[i].p50 - aim.p50) > 0.01 || Math.abs(got[i].sat - aim.sat) > 0.015; });
+      if (off) list.forEach(function (sh) { sh.target = aim; sh.base = solve(sh, aim); });
     });
     return groups.length;
   }
@@ -236,9 +371,9 @@
     x += v.blacks / 100 * 0.12 * (1 - sm(0, 0.3, x));
     return x;
   }
-  function render(src, v, out) {
+  function render(src, v, out, noLut) {
     var d = src.data, o = out.data, N = d.length / 4, ek = Math.pow(2, v.exposure), wt = v.temperature * 0.0035, wm = v.tint * 0.003;
-    var gr = ek * (1 + wt), gg = ek * (1 - wm), gb = ek * (1 - wt), sat = v.saturation / 100, L = state.lut, mix = state.nudge.lutmix / 100;
+    var gr = ek * (1 + wt), gg = ek * (1 - wm), gb = ek * (1 - wt), sat = v.saturation / 100, L = noLut ? null : state.lut, mix = state.nudge.lutmix / 100;
     for (var i = 0; i < N; i++) {
       var r = Math.pow(Math.min(1, LIN[d[i * 4]] * gr), 1 / 2.2), g = Math.pow(Math.min(1, LIN[d[i * 4 + 1]] * gg), 1 / 2.2), b = Math.pow(Math.min(1, LIN[d[i * 4 + 2]] * gb), 1 / 2.2);
       r = tone(r, v); g = tone(g, v); b = tone(b, v);
@@ -281,7 +416,7 @@
   }
   root.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-shot]");
-    if (b && !e.target.closest("label")) { state.sel = +b.getAttribute("data-shot"); Array.prototype.forEach.call(root.querySelectorAll(".cc-shot"), function (x) { x.classList.toggle("on", x === b); }); drawMain(); }
+    if (b && !e.target.closest("label")) { state.sel = +b.getAttribute("data-shot"); Array.prototype.forEach.call(root.querySelectorAll(".cc-shot"), function (x) { x.classList.toggle("on", x === b); }); drawMain(); showHero(); }
     if (e.target.closest("[data-reset]")) { state.nudge = {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0, lutmix: 100}; Array.prototype.forEach.call(root.querySelectorAll("[data-nudge]"), function (el) { el.value = state.nudge[el.getAttribute("data-nudge")]; showNudge(el); }); redrawAll(); }
   });
   root.addEventListener("change", function (e) {
@@ -298,17 +433,45 @@
   $("[data-split]").addEventListener("input", function () { $("[data-before]").style.clipPath = "inset(0 " + (100 - this.value) + "% 0 0)"; });
 
   /* ---------------- run ---------------- */
+  function summary() {
+    $("[data-summary]").textContent = state.shots.length + " shots · " + state.groups.length + " scenes (same colour dot = same scene) · " + tc(state.dur) +
+      (state.hero ? " · matched to shot " + (state.shots.indexOf(state.hero) + 1) : " · matched to the film's look");
+  }
+  function showHero() {
+    var h = state.hero, b = $("[data-hero]"), a = $("[data-auto]");
+    if (b) b.hidden = !!(h && state.shots[state.sel] === h);
+    if (a) a.hidden = !h;
+    Array.prototype.forEach.call(root.querySelectorAll(".cc-shot"), function (x) { x.classList.toggle("hero", !!h && state.shots[+x.getAttribute("data-shot")] === h); });
+  }
+  function regrade() {
+    progress(0.5, "Matching the shots…");
+    setTimeout(function () { grade(state.hero); progress(1, "Matched."); summary(); showHero(); redrawAll(); }, 20);
+  }
+  root.addEventListener("click", function (e) {
+    if (!state.shots.length) return;
+    if (e.target.closest("[data-hero]")) { state.hero = state.shots[state.sel]; regrade(); say("Every shot now matches shot " + (state.sel + 1) + ". Adjust it with the nudges, then match again if you like.", "success"); }
+    if (e.target.closest("[data-auto]")) { state.hero = null; regrade(); }
+  });
+  var moodT = 0;
+  root.addEventListener("input", function (e) {
+    if (!e.target.matches || !e.target.matches("[data-mood]")) return;
+    state.mood = +e.target.value; root.querySelector('[data-out="mood"]').textContent = e.target.value + "%";
+    clearTimeout(moodT); moodT = setTimeout(function () { if (state.shots.length) regrade(); }, 250);
+  });
   $("[data-video-in]").addEventListener("change", function () {
     var f = this.files[0]; if (!f) return;
     state.file = f; $("[data-video-name]").textContent = f.name + " · " + Math.round(f.size / 1048576) + " MB";
     $("[data-results]").hidden = true; progress(0.02, "Opening " + f.name + "…");
+    state.groups = null; state.hero = null; showHero();
     analyse(f).then(function (shots) {
-      shots.forEach(function (sh) { sh.base = correct(sh.stats); sh.skip = false; });
-      balance(shots);
-      var scenes = group(shots);
       state.shots = shots; state.sel = 0;
-      progress(1, "Done: " + shots.length + " shots in " + scenes + " scenes.");
-      $("[data-summary]").textContent = shots.length + " shots · " + scenes + " scenes (same colour dot = same scene, graded alike) · " + tc(state.dur);
+      progress(0.97, "Matching the shots…");
+      return new Promise(function (r) { setTimeout(r, 20); });
+    }).then(function () {
+      var shots = state.shots, n = grade(null);
+      shots.forEach(function (sh) { sh.skip = false; });
+      progress(1, "Done: " + shots.length + " shots in " + n + " scenes.");
+      summary();
       $("[data-results]").hidden = false; buildStrip(); redrawAll();
     }).catch(function (e) { progress(0, e.message); say(e.message, "error"); });
   });

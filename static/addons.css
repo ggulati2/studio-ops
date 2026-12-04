@@ -83,3 +83,5 @@
 .am-wave{width:100%;height:140px;border-radius:10px;background:var(--sunk);display:block;cursor:pointer}
 .am-key{display:flex;gap:8px;align-items:center}.am-k{width:12px;height:8px;border-radius:2px;display:inline-block}
 .am-k.dia{background:rgba(23,190,187,.45)}.am-k.duck{background:rgba(165,28,36,.35)}
+.cc-shot.hero{outline:2px solid var(--gold,#c9a227);outline-offset:1px}
+.cc-shot.hero::after{content:"Reference";position:absolute;top:4px;left:4px;font-size:10px;background:var(--gold,#c9a227);color:#111;padding:1px 5px;border-radius:4px}
