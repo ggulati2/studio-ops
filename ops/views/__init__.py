@@ -14,3 +14,4 @@ from .contracts import *     # noqa
 from .leave import *         # noqa
 from .planner import *       # noqa
 from .account import *       # noqa
+from .addons import *        # noqa

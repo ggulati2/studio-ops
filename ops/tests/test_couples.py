@@ -2510,3 +2510,60 @@ class LogOnAnyOpenFilm(SeededTestCase):
         self.assertIn(f'<option value="{theirs.pk}" selected>', html)
         # a team lead gets the same list
         self.assertIn('<optgroup label="All other open films">', self.login("nikhil").get("/today/").content.decode())
+
+
+class AddonsFontLibrary(SeededTestCase):
+    """Founders keep the name-design fonts fresh: switch built-in fonts off and on, upload new
+    ones (served only to people who use Addons), remove them."""
+
+    def fonts_on_page(self, who="pratik"):
+        import json
+        return {f["family"]: f for f in json.loads(self.login(who).get("/addons/").context["fonts_json"])}
+
+    def test_many_fonts_and_six_styles(self):
+        r = self.login("pratik").get("/addons/")
+        for key in ("monogram", "script", "classic", "modern", "seal", "editorial"):
+            self.assertContains(r, f'data-card="{key}"')
+        fonts = self.fonts_on_page()
+        self.assertGreaterEqual(len(fonts), 45)
+        kinds = {f["kind"] for f in fonts.values()}
+        self.assertEqual(kinds, {"script", "serif", "sans", "display"})
+        self.assertGreaterEqual(sum(1 for f in fonts.values() if f["kind"] == "script"), 20)
+
+    def test_switch_off_upload_serve_remove(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from ops.models import AddonFont
+        f = self.login("ag")
+        self.assertContains(f.get("/addons/fonts/"), "Name design fonts")
+        self.assertContains(f.get("/settings/"), 'href="/addons/fonts/"')
+        r = f.post("/addons/fonts/", {"op": "toggle", "family": "Great Vibes"}, HTTP_X_REQUESTED_WITH="fetch").json()
+        self.assertTrue(r["ok"])
+        self.assertIn('data-font-item="Great Vibes"', r["swap"][0]["html"])
+        self.assertNotIn("Great Vibes", self.fonts_on_page())            # off: not in the designs
+        f.post("/addons/fonts/", {"op": "toggle", "family": "Great Vibes"}, HTTP_X_REQUESTED_WITH="fetch")
+        self.assertIn("Great Vibes", self.fonts_on_page())
+        font = SimpleUploadedFile("bonheur.woff2", b"wOF2" + b"\x00" * 200, content_type="font/woff2")
+        f.post("/addons/fonts/", {"op": "upload", "family": "Bonheur Royale", "kind": "script", "file": font,
+                                   "weight_min": "400", "weight_max": "400"})
+        row = AddonFont.objects.get(family="Bonheur Royale")
+        on_page = self.fonts_on_page()["Bonheur Royale"]
+        self.assertEqual((on_page["kind"], on_page["fmt"]), ("script", "woff2"))
+        got = self.login("pratik").get(on_page["url"])
+        self.assertEqual((got.status_code, got["Content-Type"]), (200, "font/woff2"))
+        self.assertTrue(bytes(got.content).startswith(b"wOF2"))
+        self.assertEqual(self.login("drives").get(on_page["url"]).status_code, 403)
+        # not a font, a name already taken
+        bad = SimpleUploadedFile("x.woff2", b"<html>nope</html>", content_type="font/woff2")
+        self.assertFalse(f.post("/addons/fonts/", {"op": "upload", "family": "Nope", "kind": "serif", "file": bad},
+                                HTTP_X_REQUESTED_WITH="fetch").json()["ok"])
+        dup = SimpleUploadedFile("y.woff2", b"wOF2" + b"\x00" * 10, content_type="font/woff2")
+        self.assertFalse(f.post("/addons/fonts/", {"op": "upload", "family": "Cinzel", "kind": "serif", "file": dup},
+                                HTTP_X_REQUESTED_WITH="fetch").json()["ok"])
+        f.post("/addons/fonts/", {"op": "delete", "pk": row.pk})
+        self.assertFalse(AddonFont.objects.filter(pk=row.pk).exists())
+        self.assertNotIn("Bonheur Royale", self.fonts_on_page())
+
+    def test_only_founders_manage(self):
+        for who in ("pratik", "nikhil", "qc"):
+            self.assertEqual(self.login(who).get("/addons/fonts/").status_code, 403, who)
+            self.assertEqual(self.login(who).post("/addons/fonts/", {"op": "toggle", "family": "Allura"}).status_code, 403, who)

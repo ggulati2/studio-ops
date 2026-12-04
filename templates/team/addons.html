@@ -7,7 +7,7 @@
 
 <div class="col-stack" data-namedesign data-fonts="{{ fonts_json }}">
   <section class="card">
-    <div class="title"><h2>Name design</h2><span class="small muted">Type the names: four designs appear below, live.</span></div>
+    <div class="title"><h2>Name design</h2><span class="small muted">Type the names: six designs appear below, live.</span></div>
     {% if couples %}<div class="ad-chips" aria-label="Your films"><span class="small muted">Your films:</span>
       {% for c in couples %}<button type="button" class="ad-chip" data-couple data-a="{{ c.a }}" data-b="{{ c.b }}" data-date="{{ c.date }}">{{ c.label }}</button>{% endfor %}</div>{% endif %}
     <div class="ad-controls">
@@ -29,6 +29,7 @@
         <button type="button" class="ad-chip" data-color="gold" aria-pressed="true"><span class="ad-dot gold"></span>Gold</button>
         <button type="button" class="ad-chip" data-color="white" aria-pressed="false"><span class="ad-dot white"></span>White</button>
         <button type="button" class="ad-chip" data-color="black" aria-pressed="false"><span class="ad-dot black"></span>Black</button>
+        <button type="button" class="ad-chip" data-color="ivory" aria-pressed="false"><span class="ad-dot ivory"></span>Ivory</button>
         <button type="button" class="ad-chip" data-color="blush" aria-pressed="false"><span class="ad-dot blush"></span>Blush</button></div>
       <div class="ad-chips" role="group" aria-label="Preview on"><span class="small muted">Preview on</span>
         <button type="button" class="ad-chip" data-bg="dark" aria-pressed="true">Dark</button>
@@ -36,6 +37,7 @@
         <button type="button" class="ad-chip" data-bg="light" aria-pressed="false">Light</button>
         <button type="button" class="ad-chip" data-bg="clear" aria-pressed="false">See-through</button></div>
       <button type="button" class="btn" data-shuffle>✦ More options</button>
+      <span class="small muted">{{ n_fonts }} fonts · thousands of looks, new ones first</span>
     </div>
   </section>
 
@@ -43,7 +45,7 @@
     {% for key, label in styles %}<article class="ad-card" data-card="{{ key }}">
       <div class="ad-card-head"><b>{{ label }}</b><span class="small muted" data-variant-name></span></div>
       <div class="ad-stage bg-dark" data-stage><span class="ad-empty">Type the names above</span></div>
-      <div class="ad-actions"><button type="button" class="btn sm ghost" data-next title="Another look for this style">↻ Another look</button><span class="grow"></span>
+      <div class="ad-actions"><button type="button" class="btn sm ghost" data-prev title="The look before" aria-label="Previous look">←</button><button type="button" class="btn sm ghost" data-next title="Another look for this style">↻ Another look</button><span class="grow"></span>
         <button type="button" class="btn sm" data-dl="svg">SVG</button><button type="button" class="btn sm dark" data-dl="png">Download PNG</button></div>
     </article>{% endfor %}
   </div>

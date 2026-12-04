@@ -1177,3 +1177,27 @@ class TwoFactor(models.Model):
 
     def __str__(self):
         return f"Two-step sign-in for {self.user}"
+
+
+class AddonFont(models.Model):
+    """A font for the name designs (Addons). Rows are either a founder's on/off switch for a
+    built-in font (builtin=True, no file) or a font a founder uploaded (with its file)."""
+    family = models.CharField(max_length=60, unique=True)
+    kind = models.CharField(max_length=10, default="script",
+                            choices=[("script", "Script"), ("serif", "Serif"), ("sans", "Sans"), ("display", "Decorative")])
+    builtin = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
+    data = models.BinaryField(null=True, blank=True, editable=False)
+    fmt = models.CharField(max_length=10, blank=True)
+    content_type = models.CharField(max_length=30, blank=True)
+    weight_min = models.PositiveSmallIntegerField(default=400)
+    weight_max = models.PositiveSmallIntegerField(default=400)
+    version = models.PositiveIntegerField(default=1)
+    uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["kind", "family"]
+
+    def __str__(self):
+        return self.family

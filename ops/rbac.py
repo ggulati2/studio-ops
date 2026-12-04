@@ -46,12 +46,13 @@ PERMISSIONS = {
     "leaderboard.view": "See the leaderboard",
     "qc.earnings": "See their own QC earnings (films closed from QC)",
     "addons.use": "Addons: name designs for their films (editors and team leads)",
+    "addons.manage": "Choose the fonts the name designs use (switch off, upload new)",
 }
 
 _ADMIN_ONLY = {"dashboard.view", "projects.manage", "planner.manage", "deadlines.view", "delivered.view",
                "reports.manage", "invoices.manage", "payroll.manage", "people.manage", "attendance.view_all",
                "extra.manage", "eotm.manage", "agencies.manage", "settings.manage", "audit.view", "backup.download",
-               "leave.approve"}
+               "leave.approve", "addons.manage"}
 _OWN_WORK = {"work.log_own", "extra.log_own", "payslips.view_own", "leaderboard.view"}
 
 ROLE_PERMISSIONS = {
@@ -86,6 +87,29 @@ def perms_of(user):
 
 def has_perm(user, perm):
     return perm in perms_of(user)
+
+
+def requires_any(*perms):
+    """View decorator: login + at least one of the listed permissions."""
+    unknown = set(perms) - set(PERMISSIONS)
+    if unknown:
+        raise ValueError(f"Unknown permission(s): {unknown}")
+
+    def deco(view):
+        @login_required
+        @wraps(view)
+        def wrapper(request, *args, **kwargs):
+            granted = perms_of(request.user)
+            if not set(perms) & granted:
+                from .audit import record
+                record(request, "access.denied", request.path, f"needs one of {', '.join(perms)}")
+                raise PermissionDenied("You don't have access to this page.")
+            request.role = role_of(request.user)
+            request.perms = granted
+            return view(request, *args, **kwargs)
+        wrapper.required_perms = perms
+        return wrapper
+    return deco
 
 
 def requires(*perms):

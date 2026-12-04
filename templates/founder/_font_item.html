@@ -1,0 +1,7 @@
+<div class="fl-item{% if not f.on %} off{% endif %}" data-font-item="{{ f.family }}">
+      <span class="fl-sample" data-sample="{{ f.family }}">{% if f.kind == "script" %}Ananya &amp; Rohit{% else %}ANANYA &amp; ROHIT{% endif %}</span>
+      <div class="fl-meta"><b class="small">{{ f.family }}</b><span class="small muted">{% if f.builtin %}built in{% else %}uploaded{% if f.by %} by {{ f.by }}{% endif %}{% endif %}</span>
+        <span class="fl-btns"><form method="post" data-live>{% csrf_token %}<input type="hidden" name="op" value="toggle"><input type="hidden" name="family" value="{{ f.family }}">
+          <button class="btn sm{% if f.on %} ghost{% endif %}" data-toggle-font>{% if f.on %}Switch off{% else %}Switch on{% endif %}</button></form>
+          {% if not f.builtin %}<form method="post" data-live-page>{% csrf_token %}<input type="hidden" name="op" value="delete"><input type="hidden" name="pk" value="{{ f.pk }}"><button class="btn sm danger" data-confirm="Remove {{ f.family }}? Designs already downloaded aren't affected.">Remove</button></form>{% endif %}</span></div>
+    </div>

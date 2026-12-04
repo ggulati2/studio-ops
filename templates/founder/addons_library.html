@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Name design fonts{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'addons_library.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="head"><div><a class="small" href="{% url 'settings' %}">← Settings</a><h1>Name design fonts</h1>
+  <p>The fonts editors and team leads get in Addons → Name designs: {{ n_on }} of {{ n_all }} on. Switch off any that feel tired; upload new ones to keep the designs fresh.</p></div></div>
+<div class="col-stack" data-fontlib data-fonts="{{ fonts_json }}">
+  <section class="card">
+    <div class="title"><h2>Add a font</h2><span class="small muted">Free fonts for client work: Google Fonts (all SIL Open Font License), Font Squirrel "commercial use".</span></div>
+    <form method="post" enctype="multipart/form-data" class="ad-controls fl-upload" data-live-page>{% csrf_token %}<input type="hidden" name="op" value="upload">
+      <label>Name<input class="input" name="family" maxlength="60" placeholder="e.g. Bonheur Royale" required></label>
+      <label>Kind<select class="input" name="kind">{% for k, label in kinds %}<option value="{{ k }}">{{ label }}</option>{% endfor %}</select></label>
+      <label>Font file<input class="input" type="file" name="file" accept=".woff2,.woff,.ttf,.otf" required></label>
+      <label>Weights it has <span class="small muted">(variable fonts: e.g. 100–900)</span><span class="fl-weights"><input class="input num" name="weight_min" type="number" min="100" max="900" step="100" value="400" aria-label="Lightest weight"> – <input class="input num" name="weight_max" type="number" min="100" max="900" step="100" value="400" aria-label="Boldest weight"></span></label>
+      <div><button class="btn primary">Add font</button></div>
+    </form>
+  </section>
+  <div data-live-region="fontlib" class="col-stack">
+  {% for label, fonts in groups %}<section class="card"><div class="title"><h2>{{ label }}</h2><span class="small muted">{{ fonts|length }}</span></div>
+    <div class="fl-grid">{% for f in fonts %}{% include "founder/_font_item.html" %}{% empty %}<span class="small muted">None.</span>{% endfor %}</div>
+  </section>{% endfor %}
+  </div>
+</div>
+{% endblock %}

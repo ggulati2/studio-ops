@@ -23,7 +23,7 @@ from ..services import (add_months, attendance, celebrated_award, day_kind, extr
                         trophy_counts)
 
 User = get_user_model()
-__all__ = ["addons", "qc_film", "job_footage", "job_event_submit", "tl_event_review", "qc_event_review", "today", "my_month", "my_day_quick", "my_jobs", "job_submit", "close_job", "my_extra", "extra_respond", "extra_delete",
+__all__ = ["qc_film", "job_footage", "job_event_submit", "tl_event_review", "qc_event_review", "today", "my_month", "my_day_quick", "my_jobs", "job_submit", "close_job", "my_extra", "extra_respond", "extra_delete",
            "leaderboard", "congrats", "pod", "tl_review", "qc_queue", "qc_review", "my_payslips", "payslip_view"]
 
 
@@ -728,29 +728,3 @@ def payslip_view(request, pk):
         raise PermissionDenied
     return render(request, "print/payslip.html", {"s": slip})
 
-
-@requires("addons.use")
-def addons(request):
-    """Addons for editors: name designs for a couple (4 styles, drawn in the browser; downloads
-    as transparent PNG / SVG). The couples of their open films are one tap away."""
-    import re
-    from django.templatetags.static import static
-    films = (Project.objects.filter(Q(editor=request.user) | Q(spells__user=request.user)).exclude(status=Project.CLOSED)
-             .select_related("client", "agency").distinct().order_by("deadline"))
-    seen, couples = set(), []
-    for p in films:
-        name = (p.client.name if p.client_id else p.couple).strip()
-        if name.lower() in seen:
-            continue
-        seen.add(name.lower())
-        parts = [x.strip() for x in re.split(r"\s*(?:&|\+|\band\b|\bweds\b|\bwith\b|/)\s*", name, maxsplit=1, flags=re.I) if x.strip()]
-        when = p.client.wedding_date if p.client_id and p.client.wedding_date else None
-        couples.append({"label": name, "a": parts[0] if parts else name, "b": parts[1] if len(parts) > 1 else "",
-                        "date": when.isoformat() if when else ""})
-    fonts = {fam: static(f"fonts/addons/{f}.woff2") for fam, f in [
-        ("Great Vibes", "GreatVibes-Regular"), ("Alex Brush", "AlexBrush-Regular"), ("Pinyon Script", "PinyonScript-Regular"),
-        ("Parisienne", "Parisienne-Regular"), ("Allura", "Allura-Regular"), ("Cormorant Garamond", "CormorantGaramond"),
-        ("Cinzel", "Cinzel"), ("Playfair Display", "PlayfairDisplay"), ("Montserrat", "Montserrat")]}
-    import json
-    styles = [("monogram", "Monogram"), ("script", "Script signature"), ("classic", "Classic serif"), ("modern", "Modern minimal")]
-    return render(request, "team/addons.html", {"couples": couples[:12], "fonts_json": json.dumps(fonts), "styles": styles})

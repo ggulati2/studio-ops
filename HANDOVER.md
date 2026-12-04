@@ -221,7 +221,7 @@ The details for each are in the README.
 - **Start date is required** everywhere a film is added. Missing ones show as a chip on Projects and a dashboard KPI.
 - **Extra work:** paid per film, no accepting needed. The `revision_charge` field holds a paid revision's charge.
 
-**Addons (editors):** `addons` view in `ops/views/team.py`, `templates/team/addons.html`, `static/addons.js` (the design engine: styles and their looks in `STYLES`, PNG/SVG export with fonts embedded as data URLs, which the CSP allows), `static/addons.css`, fonts in `static/fonts/addons/` (subset to Latin with fonttools; Cinzel without ligatures so names never get a joined "HI"). Permission `addons.use` (editors and team leads).
+**Addons (editors and team leads):** `ops/views/addons.py` (page, font library, uploaded-font serving), `ops/addons.py` (the built-in font catalogue), model `AddonFont` (switches and uploads), `templates/team/addons.html`, `templates/founder/addons_library.html`, `static/addons.js` (the design engine: each style in `STYLES` lists its parts; `lookOf()` turns a number into a look, `fresh()` skips looks the browser has seen; fonts registered with the FontFace API and loaded on demand; PNG/SVG export embeds fonts as data URLs, which the CSP allows), `static/addons_library.js`, `static/addons.css`, fonts in `static/fonts/addons/` (subset to Latin with fonttools; Cinzel, Cinzel Decorative and Montserrat without ligatures/alternates, or names get odd joined or lowercase-looking letters). Permissions `addons.use` (editors, team leads), `addons.manage` (founders).
 
 ## 8. Parked ideas (discussed; the owner said "don't implement" for now)
 

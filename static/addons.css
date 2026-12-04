@@ -1,13 +1,4 @@
-/* Addons page only: the wedding fonts for name designs (OFL, see fonts/addons/LICENSE-OFL.txt) */
-@font-face{font-family:"Great Vibes";src:url("fonts/addons/GreatVibes-Regular.woff2") format("woff2");font-display:block}
-@font-face{font-family:"Alex Brush";src:url("fonts/addons/AlexBrush-Regular.woff2") format("woff2");font-display:block}
-@font-face{font-family:"Pinyon Script";src:url("fonts/addons/PinyonScript-Regular.woff2") format("woff2");font-display:block}
-@font-face{font-family:"Parisienne";src:url("fonts/addons/Parisienne-Regular.woff2") format("woff2");font-display:block}
-@font-face{font-family:"Allura";src:url("fonts/addons/Allura-Regular.woff2") format("woff2");font-display:block}
-@font-face{font-family:"Cormorant Garamond";src:url("fonts/addons/CormorantGaramond.woff2") format("woff2");font-weight:300 700;font-display:block}
-@font-face{font-family:"Cinzel";src:url("fonts/addons/Cinzel.woff2") format("woff2");font-weight:400 900;font-display:block}
-@font-face{font-family:"Playfair Display";src:url("fonts/addons/PlayfairDisplay.woff2") format("woff2");font-weight:400 900;font-display:block}
-@font-face{font-family:"Montserrat";src:url("fonts/addons/Montserrat.woff2") format("woff2");font-weight:100 900;font-display:block}
+/* Addons page: fonts come from the studio's font library (loaded by addons.js only when a design uses them) */
 
 .ad-head{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-end}
 .ad-tabs{margin-bottom:4px}
@@ -24,12 +15,12 @@
 .ad-chip:hover{border-color:var(--ink)}
 .ad-chip[aria-pressed="true"]{background:var(--ink);color:var(--card);border-color:var(--ink)}
 .ad-dot{width:14px;height:14px;border-radius:50%;border:1px solid rgba(0,0,0,.2);display:inline-block}
-.ad-dot.white{background:#fff}.ad-dot.black{background:#141414}.ad-dot.gold{background:linear-gradient(135deg,#a8782e,#f1d79c 50%,#a8782e)}.ad-dot.blush{background:#e8b4b0}
+.ad-dot.white{background:#fff}.ad-dot.ivory{background:#f3ead8}.ad-dot.black{background:#141414}.ad-dot.gold{background:linear-gradient(135deg,#a8782e,#f1d79c 50%,#a8782e)}.ad-dot.blush{background:#e8b4b0}
 .ad-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:16px}
 .ad-card{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--card);box-shadow:var(--lift)}
 .ad-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .ad-card-head b{font-size:var(--t-sm)}
-.ad-stage{position:relative;aspect-ratio:2/1;border-radius:10px;overflow:hidden;display:grid;place-items:center;transition:background .3s}
+.ad-stage{position:relative;aspect-ratio:5/3;border-radius:10px;overflow:hidden;display:grid;place-items:center;transition:background .3s}
 .ad-stage svg{width:100%;height:100%;display:block;transition:opacity .18s ease}
 .ad-stage.fading svg{opacity:.25}
 .ad-stage.bg-dark{background:radial-gradient(ellipse at center,#2b2b2e 0%,#0d0d0f 85%)}
@@ -46,3 +37,14 @@
 [data-namedesign].no-date .ad-opt [name=fmt],[data-namedesign].no-date .ad-opt .dp,[data-namedesign].no-place .ad-opt [name=place]{opacity:.55}
 .ad-controls .ad-opt .switch-row{flex-direction:row;align-items:center;justify-content:flex-start;gap:8px}
 .ad-opt .switch-row input{margin:0;width:16px;height:16px;accent-color:var(--ink)}
+
+/* Founders' font library */
+.fl-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:10px}
+.fl-item{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);transition:opacity .2s}
+.fl-item.off{opacity:.45}
+.fl-sample{font-size:30px;line-height:1.25;min-height:46px;display:flex;align-items:center;color:var(--ink);opacity:.25;transition:opacity .25s;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fl-sample.ready{opacity:1}
+.fl-meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.fl-btns{margin-left:auto;display:flex;gap:6px}
+.fl-weights{display:flex;align-items:center;gap:6px}.fl-weights .input{width:90px}
+.fl-upload{align-items:end}
