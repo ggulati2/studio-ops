@@ -1201,3 +1201,20 @@ class AddonFont(models.Model):
 
     def __str__(self):
         return self.family
+
+
+class AddonLut(models.Model):
+    """A colour look (.cube LUT) saved for the colour first round, usually an agency's look.
+    Kept as text; editors and team leads pick it instead of uploading the file each time."""
+    name = models.CharField(max_length=80)
+    agency = models.ForeignKey("Agency", null=True, blank=True, on_delete=models.CASCADE, related_name="luts")
+    data = models.TextField()
+    size = models.PositiveSmallIntegerField(default=33, help_text="Grid size of the 3D LUT (e.g. 33)")
+    uploaded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["agency__name", "name"]
+
+    def __str__(self):
+        return self.name

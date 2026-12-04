@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Red Wed Grade panel{% endblock %}
+{% block content %}
+<div class="head"><div><a class="small" href="{% url 'addons_colour' %}">← Colour first round</a><h1>Red Wed Grade · Premiere panel</h1>
+  <p>A small free panel for Premiere Pro. It takes the grade file from Colour first round and sets real Lumetri Color values on every clip of your sequence, so you start round two from a clean, matched grade.</p></div>
+  <div class="actions"><a class="btn primary" href="{% url 'grade_panel_zip' %}">Download Red Wed Grade {{ version }}</a></div></div>
+<section class="card"><h2>Install (once, about 2 minutes)</h2>
+<ol class="helper-steps">
+  <li>Click <b>Download</b> above and <b>unzip</b> it.</li>
+  <li><b>Windows:</b> open the <code>RedWedGrade</code> folder and double-click <code>install-windows.bat</code>.<br>
+      <b>Mac:</b> right-click <code>install-mac.command</code> → <b>Open</b> (the first time macOS asks to confirm).</li>
+  <li><b>Restart Premiere Pro</b>, then open <b>Window → Extensions → Red Wed Grade</b>. Dock the panel wherever you like.</li>
+</ol>
+<p class="small muted" style="margin:0">The installer copies the panel into Adobe's extensions folder and lets Premiere load private panels for your user. Nothing else changes on your computer.</p></section>
+<section class="card"><h2>Using it</h2>
+<ol class="helper-steps">
+  <li>In Studio Ops → Addons → <b>Colour first round</b>, drop in your exported teaser / trailer / highlight (the whole sequence, from its start), pick the agency look, check the before / after, then <b>Download grade file</b>.</li>
+  <li>In Premiere, click the timeline of that same sequence. In the panel, choose the grade file and press <b>Apply</b>.</li>
+  <li>Each clip gets Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks and Saturation in Lumetri (Basic Correction). Change any of them: that's round two.</li>
+  <li><b>Agency look:</b> add one Adjustment Layer over the whole sequence → Lumetri Color → Creative → Look → Browse → the .cube from Studio Ops.</li>
+  <li>Changed your mind? <b>Remove</b> in the panel resets those sliders (on every clip, or only the selected ones).</li>
+</ol></section>
+<section class="card"><h2>Good to know</h2>
+<ul class="small" style="margin:0;padding-left:18px">
+  <li>Titles, graphics and adjustment layers are left alone; only video clips are graded.</li>
+  <li>Clips you trimmed or moved after exporting still get the grade of the shot they overlap most. If you changed the edit a lot, export again first.</li>
+  <li>It's a first round: exposure, white balance, contrast, highlights and shadows, saturation, and matching shots of the same scene. Masks, skies and skin work stay with you.</li>
+</ul></section>
+{% endblock %}

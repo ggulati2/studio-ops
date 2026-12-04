@@ -1,0 +1,54 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Audio mix{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'addons_audio.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="head ad-head"><div><h1>Addons</h1><p>Little tools for your films. Everything is made right here in your browser.</p></div></div>
+{% include "team/_addons_tabs.html" with tab="audio" %}
+<div class="col-stack" data-audio>
+  <section class="card">
+    <div class="title"><h2>Audio mix</h2><span class="small muted">For teasers, trailers and highlights (up to 15 minutes). Your files stay on your computer.</span></div>
+    <p class="small muted" style="margin:0">In Premiere, export each layer as its own audio file from the start of the sequence (same length): dialogue (speeches, vows), music, and SFX. Drop them in below.</p>
+    <div class="am-stems">
+      <label class="am-stem"><b>Dialogue</b><span class="small muted">Speeches, vows, interviews</span><input class="input" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.aif,.aiff" data-stem="dialogue"><span class="small" data-stem-info="dialogue"></span></label>
+      <label class="am-stem"><b>Music</b><span class="small muted">The song(s)</span><input class="input" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.aif,.aiff" data-stem="music"><span class="small" data-stem-info="music"></span></label>
+      <label class="am-stem"><b>SFX</b><span class="small muted">Whooshes, hits, ambience (optional)</span><input class="input" type="file" accept="audio/*,.wav,.mp3,.m4a,.aac,.aif,.aiff" data-stem="sfx"><span class="small" data-stem-info="sfx"></span></label>
+    </div>
+    <div class="ad-controls">
+      <label><span>Loudness target</span><select class="input" data-set="target">
+        <option value="-14">Online: YouTube, Instagram, Frame.io (−14 LUFS)</option><option value="-16">Online, a little quieter (−16 LUFS)</option>
+        <option value="-12">Loud: reels and promos (−12 LUFS)</option><option value="-23">Broadcast / TV (−23 LUFS)</option></select></label>
+      <label><span>Music under speech</span><select class="input" data-set="duck">
+        <option value="9">Dip it (medium)</option><option value="6">Dip it a little</option><option value="13">Dip it a lot</option><option value="0">Don't dip</option></select></label>
+      <label><span>Dialogue clean-up</span><select class="input" data-set="clean">
+        <option value="normal">Normal: cut rumble, clearer, even levels</option><option value="strong">Strong: noisy venues, uneven mics</option><option value="off">Off: leave the dialogue as it is</option></select></label>
+      <label><span>Frame rate (for the Premiere XML)</span><select class="input" data-set="fps">
+        <option value="25">25</option><option value="30">30</option><option value="29.97">29.97</option><option value="24">24</option><option value="23.976">23.976</option><option value="50">50</option><option value="60">60</option></select></label>
+    </div>
+    <div class="ad-row">
+      <label class="small am-slide">Music level <b data-out="music">0 dB</b><input type="range" min="-9" max="6" value="0" step="1" data-set="music"></label>
+      <label class="small am-slide">SFX level <b data-out="sfx">0 dB</b><input type="range" min="-12" max="6" value="0" step="1" data-set="sfx"></label>
+      <button type="button" class="btn primary" data-mix disabled>Mix</button>
+    </div>
+    <div class="ac-live" data-progress hidden><div class="ac-track"><div class="ac-bar" data-bar></div></div><span class="small" data-status></span></div>
+  </section>
+
+  <section class="card" data-result hidden>
+    <div class="title"><h2>Your mix</h2><span class="small muted" data-summary></span></div>
+    <canvas class="am-wave" data-wave height="140"></canvas>
+    <div class="small muted am-key"><span class="am-k dia"></span>speech found <span class="am-k duck"></span>music dipped</div>
+    <div class="ad-row">
+      <button type="button" class="btn" data-play>▶ Play</button><span class="small" data-time>0:00</span>
+      <div class="ad-chips" role="group" aria-label="Listen to"><span class="small muted">Listen to</span>
+        <button type="button" class="ad-chip" data-solo="mix" aria-pressed="true">Mix</button>
+        <button type="button" class="ad-chip" data-solo="dialogue" aria-pressed="false">Dialogue</button>
+        <button type="button" class="ad-chip" data-solo="music" aria-pressed="false">Music</button>
+        <button type="button" class="ad-chip" data-solo="sfx" aria-pressed="false">SFX</button></div>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn primary" data-dl-wav>Download mix (WAV)</button>
+      <button type="button" class="btn" data-dl-xml>Download for Premiere (XML + stems)</button>
+      <span class="small muted">XML: File → Import in Premiere gives a sequence with Dialogue, Music and SFX tracks, the levels and the music dips as keyframes you can move. If Premiere asks where the files are, point it at the unzipped folder.</span>
+    </div>
+  </section>
+</div>
+{% endblock %}

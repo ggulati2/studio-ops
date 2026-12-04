@@ -3,7 +3,7 @@
 {% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'addons.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="head ad-head"><div><h1>Addons</h1><p>Little tools for your films. Everything is made right here in your browser.</p></div></div>
-<nav class="seg ad-tabs" aria-label="Addons"><a href="{% url 'addons' %}" class="on" aria-current="page">Name designs</a></nav>
+{% include "team/_addons_tabs.html" with tab="names" %}
 
 <div class="col-stack" data-namedesign data-fonts="{{ fonts_json }}">
   <section class="card">

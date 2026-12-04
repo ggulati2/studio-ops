@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% load static %}
+{% block title %}Colour first round{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'addons_colour.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="head ad-head"><div><h1>Addons</h1><p>Little tools for your films. Everything is made right here in your browser.</p></div></div>
+{% include "team/_addons_tabs.html" with tab="colour" %}
+<div class="col-stack" data-colour data-luts="{{ luts_json }}" data-lut-url="{% url 'addon_luts' %}" data-csrf="{{ csrf_token }}">
+  <section class="card">
+    <div class="title"><h2>Colour first round</h2><span class="small muted">The tool does round one, you do round two in Premiere.</span></div>
+    <ol class="cc-steps small">
+      <li><b>Export</b> your teaser, trailer or highlight from Premiere (the whole sequence, from its start) and drop it below. It stays on your computer.</li>
+      <li>Pick the <b>agency look</b> (a LUT), or none. Check the before / after and nudge it if you like.</li>
+      <li>Download the <b>grade file</b>, then in Premiere open <b>Window → Extensions → Red Wed Grade</b> and press <b>Apply</b>: every clip gets real Lumetri settings you can change. <a href="{% url 'grade_panel' %}">Get the panel ({{ panel_version }})</a></li>
+    </ol>
+    <div class="ad-controls">
+      <label class="cc-drop" data-drop><span>Your export (MP4 / MOV)</span>
+        <input class="input" type="file" accept="video/*,.mov,.mp4,.mxf" data-video-in>
+        <span class="small muted" data-video-name>Up to about 20 minutes: teasers, trailers, highlights.</span></label>
+      <label><span>Agency look (LUT)</span>
+        <select class="input" data-lut-pick><option value="">No LUT: just a clean, natural first round</option></select></label>
+      <label><span>…or use a .cube file you have</span><input class="input" type="file" accept=".cube" data-lut-in></label>
+    </div>
+    <div class="cc-save-lut" data-lut-save hidden>
+      <span class="small">Keep <b data-lut-name></b> for the team?</span>
+      <input class="input" maxlength="80" placeholder="Name, e.g. BRC warm" data-lut-save-name aria-label="Name for this look">
+      <select class="input" data-lut-save-agency aria-label="Agency"><option value="">Any agency</option>{% for a in agencies %}<option value="{{ a.pk }}">{{ a.code|default:a.name }}</option>{% endfor %}</select>
+      <button type="button" class="btn sm" data-lut-save-btn>Save look</button>
+    </div>
+    <div class="ac-live" data-progress hidden><div class="ac-track"><div class="ac-bar" data-bar></div></div><span class="small" data-status></span></div>
+  </section>
+
+  <section class="card" data-results hidden>
+    <div class="title"><h2>Round one</h2><span class="small muted" data-summary></span></div>
+    <div class="cc-main">
+      <div class="cc-view">
+        <div class="cc-compare" data-compare>
+          <canvas data-after></canvas><canvas data-before class="cc-before"></canvas>
+          <span class="cc-tag l">Before</span><span class="cc-tag r">After</span>
+          <input type="range" min="0" max="100" value="50" class="cc-split" data-split aria-label="Before / after split">
+        </div>
+        <div class="small cc-values" data-values></div>
+      </div>
+      <div class="cc-nudge">
+        <b class="small">Nudge every shot</b>
+        <label class="small">Strength <span data-out="strength">100%</span><input type="range" min="0" max="150" value="100" data-nudge="strength"></label>
+        <label class="small">Warmth <span data-out="warmth">0</span><input type="range" min="-30" max="30" value="0" data-nudge="warmth"></label>
+        <label class="small">Brightness <span data-out="bright">0</span><input type="range" min="-50" max="50" value="0" data-nudge="bright"></label>
+        <label class="small">Contrast <span data-out="contrast">0</span><input type="range" min="-30" max="30" value="0" data-nudge="contrast"></label>
+        <label class="small">Saturation <span data-out="sat">0</span><input type="range" min="-30" max="30" value="0" data-nudge="sat"></label>
+        <label class="small">Look (LUT) strength <span data-out="lutmix">100%</span><input type="range" min="0" max="100" value="100" data-nudge="lutmix"></label>
+        <button type="button" class="btn sm ghost" data-reset>Reset nudges</button>
+      </div>
+    </div>
+    <div class="cc-strip" data-strip aria-label="Shots"></div>
+    <div class="actions">
+      <button type="button" class="btn primary" data-dl-grade>Download grade file</button>
+      <button type="button" class="btn" data-dl-lut hidden>Download the LUT (.cube)</button>
+      <a class="btn ghost" href="{% url 'grade_panel' %}">Red Wed Grade panel for Premiere</a>
+      <span class="small muted">The LUT goes on one adjustment layer over the whole sequence (Lumetri → Creative → Look → Browse).</span>
+    </div>
+  </section>
+</div>
+{% endblock %}

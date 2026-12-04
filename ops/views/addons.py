@@ -10,10 +10,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from .. import addons as A
 from ..audit import record
-from ..models import AddonFont, Project
+from ..models import AddonFont, AddonLut, Agency, Project
 from ..rbac import has_perm, requires, requires_any
 
-__all__ = ["addons", "addon_font", "addons_library"]
+__all__ = ["addons", "addon_font", "addons_library", "addons_colour", "addon_luts", "addon_lut", "addons_audio",
+           "grade_panel", "grade_panel_zip"]
 
 MAX_FONT = 3 * 1024 * 1024
 
@@ -126,3 +127,110 @@ def addons_library(request):
     return render(request, "founder/addons_library.html", {
         "groups": groups, "kinds": A.KINDS, "fonts_json": json.dumps(lib),
         "n_on": sum(1 for f in lib if f["on"]), "n_all": len(lib)})
+
+
+# ---------------------------------------------------------------- colour: first round + LUTs
+GRADE_DIR = __import__("pathlib").Path(__import__("django.conf", fromlist=["settings"]).settings.BASE_DIR) / "grade_panel"
+MAX_LUT = 6 * 1024 * 1024
+
+
+def panel_version():
+    try:
+        import re as _re
+        m = _re.search(r'ExtensionBundleVersion="([^"]+)"', (GRADE_DIR / "CSXS" / "manifest.xml").read_text())
+        return m.group(1) if m else "?"
+    except OSError:
+        return "?"
+
+
+def lut_size(text):
+    """Grid size of a .cube 3D LUT, or None if it isn't one."""
+    m = re.search(r"^\s*LUT_3D_SIZE\s+(\d+)", text, flags=re.M)
+    if not m:
+        return None
+    n = int(m.group(1))
+    if not 2 <= n <= 65:
+        return None
+    rows = sum(1 for ln in text.splitlines() if re.match(r"^\s*-?[\d.]+(e-?\d+)?\s+-?[\d.]+(e-?\d+)?\s+-?[\d.]+(e-?\d+)?\s*$", ln, flags=re.I))
+    return n if rows >= n ** 3 else None
+
+
+def _luts_json():
+    return json.dumps([{"id": x.pk, "name": x.name, "agency": x.agency.code or x.agency.name if x.agency_id else "",
+                        "size": x.size} for x in AddonLut.objects.select_related("agency").defer("data")])
+
+
+@requires("addons.use")
+def addons_colour(request):
+    """Colour first round: the editor drops in an exported teaser / trailer (it stays on their
+    computer), picks an agency look (LUT), and gets a grade file the Red Wed Grade panel applies
+    in Premiere as real Lumetri settings on each clip."""
+    return render(request, "team/addons_colour.html", {
+        "luts_json": _luts_json(), "agencies": Agency.objects.filter(active=True).order_by("name"),
+        "panel_version": panel_version()})
+
+
+@requires("addons.use")
+def addon_luts(request):
+    """Save a LUT for everyone (usually an agency's look)."""
+    if request.method != "POST":
+        return JsonResponse({"ok": True, "luts": json.loads(_luts_json())})
+    P = request.POST
+    name = re.sub(r"\s+", " ", (P.get("name") or "").strip())[:80]
+    text = P.get("data") or ""
+    if not name:
+        return JsonResponse({"ok": False, "error": "Give the look a name, e.g. BRC warm."})
+    if len(text) > MAX_LUT:
+        return JsonResponse({"ok": False, "error": "That LUT is too big (6 MB at most)."})
+    n = lut_size(text)
+    if not n:
+        return JsonResponse({"ok": False, "error": "That isn't a 3D .cube LUT."})
+    agency = Agency.objects.filter(pk=P.get("agency") or 0).first()
+    lut = AddonLut.objects.create(name=name, agency=agency, data=text, size=n, uploaded_by=request.user)
+    record(request, "addons.lut", name, agency.code if agency else "")
+    return JsonResponse({"ok": True, "id": lut.pk, "luts": json.loads(_luts_json()),
+                         "messages": [{"level": "success", "text": f"Saved {name}" + (f" for {agency.code or agency.name}" if agency else "") + "."}]})
+
+
+@requires_any("addons.use", "addons.manage")
+def addon_lut(request, pk):
+    """A saved LUT's .cube text; or remove it (whoever saved it, or a founder)."""
+    lut = get_object_or_404(AddonLut, pk=pk)
+    if request.method == "POST" and request.POST.get("op") == "delete":
+        if lut.uploaded_by_id != request.user.pk and not has_perm(request.user, "addons.manage"):
+            return JsonResponse({"ok": False, "error": "Only the person who saved it (or a founder) can remove it."}, status=403)
+        record(request, "addons.lut_delete", lut.name)
+        lut.delete()
+        return JsonResponse({"ok": True, "luts": json.loads(_luts_json())})
+    resp = HttpResponse(lut.data, content_type="text/plain; charset=utf-8")
+    resp["Cache-Control"] = "private, max-age=3600"
+    return resp
+
+
+@requires("addons.use")
+def addons_audio(request):
+    """Audio mix: dialogue, music and SFX stems in (they stay on the computer), one mixed WAV out,
+    and optionally a Premiere XML with the three tracks and the mix as keyframes."""
+    return render(request, "team/addons_audio.html", {})
+
+
+@requires("addons.use")
+def grade_panel(request):
+    return render(request, "team/grade_panel.html", {"version": panel_version()})
+
+
+@requires("addons.use")
+def grade_panel_zip(request):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(GRADE_DIR.rglob("*")):
+            if f.is_file() and not any(part.startswith(".") for part in f.relative_to(GRADE_DIR).parts):
+                info = zipfile.ZipInfo("RedWedGrade/" + str(f.relative_to(GRADE_DIR)).replace("\\", "/"))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (0o755 if f.suffix == ".command" else 0o644) << 16    # the Mac installer stays runnable
+                z.writestr(info, f.read_bytes())
+    resp = HttpResponse(buf.getvalue(), content_type="application/zip")
+    resp["Content-Disposition"] = f'attachment; filename="RedWedGrade-{panel_version()}.zip"'
+    return resp

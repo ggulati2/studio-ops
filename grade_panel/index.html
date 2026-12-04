@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Red Wed Grade</title>
+<style>
+  body{font:12px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif;background:#232323;color:#e6e6e6;margin:0;padding:14px}
+  h1{font-size:15px;margin:0 0 2px}p{margin:6px 0;color:#b9b9b9}
+  .box{border:1px solid #3a3a3a;border-radius:8px;padding:10px;margin:10px 0;background:#2a2a2a}
+  button{font:inherit;padding:7px 12px;border-radius:6px;border:1px solid #555;background:#3a3a3a;color:#fff;cursor:pointer}
+  button.primary{background:#a51c24;border-color:#a51c24}button:disabled{opacity:.45;cursor:default}
+  input[type=file]{width:100%;color:#ccc}label{display:flex;gap:6px;align-items:center;margin:6px 0}
+  .ok{color:#7fd18b}.err{color:#ff8a80}.muted{color:#8d8d8d}b{color:#fff}
+  ol{padding-left:18px;margin:6px 0;color:#b9b9b9}
+</style></head>
+<body>
+  <h1>Red Wed Grade</h1>
+  <p class="muted">Round one from Studio Ops → real Lumetri settings on your clips. Round two is yours.</p>
+  <div class="box">
+    <ol>
+      <li>Click the timeline of the sequence you exported.</li>
+      <li>Choose the <b>grade file</b> (…_grade.json) from Studio Ops.</li>
+      <li>Press <b>Apply</b>. Every clip gets Lumetri values you can change.</li>
+    </ol>
+    <input type="file" id="file" accept=".json,application/json">
+    <p id="summary" class="muted">No grade file yet.</p>
+    <label><input type="checkbox" id="sel"> Only the clips I've selected</label>
+    <button class="primary" id="apply" disabled>Apply</button>
+    <button id="remove">Remove (reset Lumetri basics)</button>
+    <p id="status"></p>
+  </div>
+  <div class="box" id="lookbox" hidden>
+    <p><b>Agency look:</b> <span id="look"></span></p>
+    <p class="muted">Add an Adjustment Layer over the whole sequence → Lumetri Color → Creative → Look → Browse → choose the .cube file from Studio Ops.</p>
+  </div>
+  <p class="muted" id="seq"></p>
+<script src="panel.js"></script>
+</body></html>

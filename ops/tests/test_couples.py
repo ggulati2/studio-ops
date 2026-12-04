@@ -2567,3 +2567,84 @@ class AddonsFontLibrary(SeededTestCase):
         for who in ("pratik", "nikhil", "qc"):
             self.assertEqual(self.login(who).get("/addons/fonts/").status_code, 403, who)
             self.assertEqual(self.login(who).post("/addons/fonts/", {"op": "toggle", "family": "Allura"}).status_code, 403, who)
+
+
+def _cube(n=2, title="Warm"):
+    rows = [f"{r / (n - 1):.4f} {g / (n - 1):.4f} {b / (n - 1):.4f}" for b in range(n) for g in range(n) for r in range(n)]
+    return f'TITLE "{title}"\nLUT_3D_SIZE {n}\n' + "\n".join(rows) + "\n"
+
+
+class AddonsColour(SeededTestCase):
+    """Colour first round: the film is read in the browser; agency LUTs are kept for everyone;
+    the Premiere panel that applies the grade is a download."""
+
+    def test_page_and_tabs(self):
+        c = self.login("pratik")
+        r = c.get("/addons/colour/")
+        self.assertContains(r, "data-video-in")
+        self.assertContains(r, "/static/addons_colour.")
+        self.assertContains(r, 'href="/addons/audio/"')
+        self.assertContains(c.get("/addons/"), 'href="/addons/colour/"')
+        self.assertEqual(self.login("nikhil").get("/addons/colour/").status_code, 200)
+        for who in ("ag", "qc", "drives"):
+            for url in ("/addons/colour/", "/addons/audio/", "/addons/grade-panel/", "/addons/luts/"):
+                self.assertEqual(self.login(who).get(url).status_code, 403, (who, url))
+
+    def test_lut_save_list_get_delete(self):
+        from ops.models import AddonLut
+        c = self.login("pratik")
+        brc = Agency.objects.get(code="BRC")
+        r = c.post("/addons/luts/", {"name": "  BRC   warm ", "agency": brc.pk, "data": _cube(3)}, **FETCH).json()
+        self.assertTrue(r["ok"])
+        lut = AddonLut.objects.get(pk=r["id"])
+        self.assertEqual((lut.name, lut.agency, lut.size), ("BRC warm", brc, 3))
+        self.assertIn("BRC warm", [x["name"] for x in r["luts"]])
+        self.assertIn("BRC warm", c.get("/addons/colour/").context["luts_json"])
+        got = self.login("nikhil").get(f"/addons/luts/{lut.pk}/")          # everyone who uses Addons can use it
+        self.assertEqual(got.status_code, 200)
+        self.assertIn("LUT_3D_SIZE 3", got.content.decode())
+        # not the uploader: can't remove it; a founder can
+        self.assertEqual(self.login("nikhil").post(f"/addons/luts/{lut.pk}/", {"op": "delete"}).status_code, 403)
+        self.assertTrue(self.login("ag").post(f"/addons/luts/{lut.pk}/", {"op": "delete"}).json()["ok"])
+        self.assertFalse(AddonLut.objects.filter(pk=lut.pk).exists())
+        r = c.post("/addons/luts/", {"name": "Mine", "data": _cube(2)}, **FETCH).json()
+        self.assertTrue(c.post(f"/addons/luts/{r['id']}/", {"op": "delete"}).json()["ok"])
+
+    def test_lut_validation(self):
+        c = self.login("pratik")
+        bad = [{"name": "", "data": _cube()},
+               {"name": "x", "data": "hello"},
+               {"name": "x", "data": "LUT_3D_SIZE 3\n0 0 0\n1 1 1\n"},           # rows missing
+               {"name": "x", "data": "LUT_1D_SIZE 4\n0 0 0\n"}]
+        for post in bad:
+            self.assertFalse(c.post("/addons/luts/", post, **FETCH).json()["ok"], post)
+
+    def test_grade_panel_download(self):
+        import io
+        import zipfile
+        c = self.login("pratik")
+        page = c.get("/addons/grade-panel/")
+        self.assertContains(page, "Red Wed Grade")
+        self.assertContains(page, 'href="/addons/grade-panel/download/"')
+        r = c.get("/addons/grade-panel/download/")
+        self.assertEqual(r["Content-Type"], "application/zip")
+        z = zipfile.ZipFile(io.BytesIO(b"".join(r.streaming_content) if r.streaming else r.content))
+        names = z.namelist()
+        for f in ("RedWedGrade/CSXS/manifest.xml", "RedWedGrade/host.jsx", "RedWedGrade/index.html",
+                  "RedWedGrade/install-windows.bat", "RedWedGrade/install-mac.command"):
+            self.assertIn(f, names)
+        mode = z.getinfo("RedWedGrade/install-mac.command").external_attr >> 16
+        self.assertTrue(mode & 0o111)                                     # runs with a double click
+        self.assertIn("in.redwed.grade", z.read("RedWedGrade/CSXS/manifest.xml").decode())
+
+    def test_audio_page(self):
+        r = self.login("pratik").get("/addons/audio/")
+        for k in ("dialogue", "music", "sfx"):
+            self.assertContains(r, f'data-stem="{k}"')
+        self.assertContains(r, "data-dl-xml")
+        self.assertContains(r, "/static/addons_audio.")
+
+    def test_browser_files_can_play(self):
+        csp = self.login("pratik").get("/addons/audio/")["Content-Security-Policy"]
+        self.assertIn("media-src 'self' blob:", csp)
+        self.assertIn("blob:", csp.split("img-src")[1].split(";")[0])
