@@ -2471,3 +2471,42 @@ class AddonsNameDesigns(SeededTestCase):
                   "CormorantGaramond", "Cinzel", "PlayfairDisplay", "Montserrat"):
             self.assertTrue((d / f"{f}.woff2").exists(), f)
         self.assertIn("SIL OPEN FONT LICENSE", (d / "LICENSE-OFL.txt").read_text().upper())
+
+
+class LogOnAnyOpenFilm(SeededTestCase):
+    """The day log's job list: own films first, then every other open film in the studio."""
+
+    def test_grouped_list_and_logging_on_another_film(self):
+        from django.contrib.auth import get_user_model
+        from ops.models import TaskEntry
+        U = get_user_model()
+        ed, other = U.objects.get(username="pratik"), U.objects.get(username="nikhil")
+        brc = Agency.objects.get(code="BRC")
+        mine = Project.objects.create(couple="Mine Film", deliverable="Teaser", agency=brc, editor=ed, start_date=timezone.localdate())
+        theirs = Project.objects.create(couple="Their Film", deliverable="Highlight", agency=brc, editor=other,
+                                        start_date=timezone.localdate(), status=Project.NOT_STARTED)
+        done = Project.objects.create(couple="Done Film", deliverable="Reels", agency=brc, editor=other, start_date=timezone.localdate(),
+                                      status=Project.CLOSED)
+        c = self.login("pratik")
+        html = c.get("/today/").content.decode()
+        self.assertIn('<optgroup label="My jobs">', html)
+        self.assertIn('<optgroup label="All other open films">', html)
+        self.assertLess(html.index("Mine Film"), html.index('label="All other open films"'))      # own films first
+        self.assertGreater(html.index("Their Film – Highlight – BRC · Nikhil"), html.index('label="All other open films"'))
+        self.assertNotIn("Done Film", html)                                                      # delivered: not listed
+        # log a day helping on Nikhil's film
+        r = c.post("/today/", {"day_type": "office", "time_in": "10:00", "time_out": "19:00", "notes": "",
+                               "form-TOTAL_FORMS": "2", "form-INITIAL_FORMS": "0", "form-MIN_NUM_FORMS": "0", "form-MAX_NUM_FORMS": "12",
+                               "form-0-project": mine.pk, "form-0-stage": "Edit", "form-0-hours": "4",
+                               "form-1-project": theirs.pk, "form-1-stage": "Revisions", "form-1-hours": "4"})
+        self.assertEqual(r.status_code, 302, r.content[:400] if r.status_code != 302 else "")
+        self.assertTrue(TaskEntry.objects.filter(daylog__user=ed, project=theirs).exists())
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.status, Project.NOT_STARTED)                 # helping doesn't start someone else's film
+        mine.refresh_from_db()
+        self.assertEqual(mine.status, Project.IN_PROGRESS)
+        # the day shows it again, still under the other films
+        html = c.get("/today/").content.decode()
+        self.assertIn(f'<option value="{theirs.pk}" selected>', html)
+        # a team lead gets the same list
+        self.assertIn('<optgroup label="All other open films">', self.login("nikhil").get("/today/").content.decode())

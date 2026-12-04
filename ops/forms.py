@@ -339,11 +339,13 @@ class TaskRowForm(forms.Form):
     hours = forms.DecimalField(required=False, min_value=0, max_value=16, decimal_places=2,
                                widget=forms.NumberInput(attrs={"class": "input", "step": "0.25", "placeholder": "auto"}))
 
-    def __init__(self, *args, projects=None, **kwargs):
+    def __init__(self, *args, projects=None, groups=None, **kwargs):
         super().__init__(*args, **kwargs)
         if projects is not None:
             self.fields["project"].queryset = projects
         self.fields["project"].empty_label = "— Choose a job —"
+        if groups is not None:          # own jobs first, then every other open film (shared by all rows)
+            self.fields["project"].widget.choices = groups
 
     def clean(self):
         c = super().clean()

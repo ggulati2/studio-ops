@@ -38,21 +38,39 @@ def _day_setup(user, d):
     if not log:
         kind = day_kind(user, d)
         log = DayLog(user=user, date=d, day_type=kind or DayLog.OFFICE)
-    workable = Project.objects.filter(editor=user).exclude(status=Project.CLOSED) | Project.objects.filter(
-        task_entries__daylog=log) if log.pk else Project.objects.filter(editor=user).exclude(status=Project.CLOSED)
-    workable = workable.distinct().select_related("agency")
     initial = [{"project": t.project, "stage": t.stage, "hours": t.hours} for t in log.tasks.all()] if log.pk else []
     plans = list(PlanEntry.objects.filter(user=user, date=d).select_related("project", "project__drive__agency")
                  .prefetch_related("project__drive__photos"))
-    # Revisions planned on a delivered film must be pickable in the job list too
-    revision_ids = [e.project_id for e in plans if e.is_revision]
-    if revision_ids:
-        from django.db.models import Q
-        workable = Project.objects.filter(Q(pk__in=workable.values("pk")) | Q(pk__in=revision_ids)).select_related("agency")
+    workable = _job_choices(user, log, plans)
     if not initial:
         initial = [{"project": e.project, "stage": TaskStage.REVISIONS if e.is_revision else TaskStage.EDIT}
                    for e in plans if e.project_id]
     return log, workable, initial, plans
+
+
+def _job_choices(user, log, plans):
+    """The jobs someone can log a day on, for the job dropdown: their own films first (given to
+    them, edited by them on dates, planned for them that day, or already logged that day), then
+    every other open film in the studio, since people help on others' films and do changes.
+    Returns {"qs": the films allowed, "groups": the grouped choices}, built once per page."""
+    mine_q = Q(editor=user) | Q(spells__user=user)
+    planned = [e.project_id for e in plans if e.project_id]
+    logged = list(log.tasks.values_list("project_id", flat=True)) if log.pk else []
+    mine = list(Project.objects.filter(mine_q).exclude(status=Project.CLOSED).distinct()
+                .select_related("agency").order_by("deadline", "couple"))
+    ids = {p.pk for p in mine}
+    extra = [p for p in Project.objects.filter(pk__in=set(planned + logged) - ids).select_related("agency", "editor__profile")]
+    mine += [p for p in extra if p.pk in planned or p.editor_id == user.pk]
+    ids = {p.pk for p in mine}
+    others = list(Project.objects.exclude(status=Project.CLOSED).exclude(pk__in=ids)
+                  .select_related("agency", "editor__profile").order_by("couple", "deliverable"))
+    others += [p for p in extra if p.pk not in ids and p.status == Project.CLOSED]    # a delivered film already logged
+    label = lambda p: str(p) + (f" · {p.editor.profile.name}" if p.editor_id and p.editor_id != user.pk else
+                                " · no editor yet" if not p.editor_id else "")
+    groups = [("", "— Choose a job —"), ("My jobs", [(p.pk, str(p)) for p in mine])]
+    if others:
+        groups.append(("All other open films", [(p.pk, label(p)) for p in others]))
+    return {"qs": Project.objects.filter(pk__in=ids | {p.pk for p in others}), "groups": groups}
 
 
 def _save_day(user, d, form, formset):
@@ -65,7 +83,8 @@ def _save_day(user, d, form, formset):
             c = f.cleaned_data
             if c.get("project"):
                 TaskEntry.objects.create(daylog=log, project=c["project"], stage=c["stage"], hours=c.get("hours"))
-                if c["project"].status == Project.NOT_STARTED:
+                # only your own film starts when you log on it; helping on another's changes nothing
+                if c["project"].status == Project.NOT_STARTED and c["project"].editor_id == user.pk:
                     Project.objects.filter(pk=c["project"].pk).update(status=Project.IN_PROGRESS)
     return log
 
@@ -84,7 +103,7 @@ def today(request):
     while len(initial) < 3:
         initial.append({})
     form = DayForm(request.POST or None, instance=log, future=d > timezone.localdate())
-    formset = TaskFormSet(request.POST or None, initial=initial, form_kwargs={"projects": workable})
+    formset = TaskFormSet(request.POST or None, initial=initial, form_kwargs={"projects": workable["qs"], "groups": workable["groups"]})
     if request.method == "POST" and form.is_valid() and formset.is_valid():
         _save_day(user, d, form, formset)
         messages.success(request, f"Saved {d:%a %d %b}.")
@@ -157,7 +176,7 @@ def my_day_quick(request, day):
     if not initial:
         initial = [{}]
     form = QuickDayForm(request.POST or None, instance=log, future=False)
-    formset = TaskFormSet(request.POST or None, initial=initial, form_kwargs={"projects": workable})
+    formset = TaskFormSet(request.POST or None, initial=initial, form_kwargs={"projects": workable["qs"], "groups": workable["groups"]})
     saved = False
     if request.method == "POST":
         ok = form.is_valid() & formset.is_valid()          # run both, so every problem shows at once
