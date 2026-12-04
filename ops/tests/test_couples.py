@@ -2437,7 +2437,7 @@ class EditorSetsFootage(SeededTestCase):
 
 
 class AddonsNameDesigns(SeededTestCase):
-    """Addons: editors (only) get name designs for their films; everything is drawn in the browser."""
+    """Addons: editors and team leads get name designs for their films; everything is drawn in the browser."""
 
     def test_editors_only_with_their_couples(self):
         from django.contrib.auth import get_user_model
@@ -2455,8 +2455,11 @@ class AddonsNameDesigns(SeededTestCase):
             self.assertContains(r, f'data-card="{key}"')
         self.assertContains(r, "/static/addons.")
         self.assertContains(r, "GreatVibes-Regular")            # the fonts the downloads carry inside
-        for who, home in (("ag", "/dashboard/"), ("nikhil", "/pod/"), ("qc", "/qc/"), ("drives", "/drives/")):
-            other = self.login(who)                               # founders, team leads, QC, drive desk: no
+        tl = self.login("nikhil")                                 # team leads too
+        self.assertEqual(tl.get("/addons/").status_code, 200)
+        self.assertIn("Addons", [i[0] for i in tl.get("/pod/").context["nav_items"]])
+        for who, home in (("ag", "/dashboard/"), ("qc", "/qc/"), ("drives", "/drives/")):
+            other = self.login(who)                               # founders, QC, drive desk: no
             self.assertEqual(other.get("/addons/").status_code, 403, who)
             self.assertNotIn("Addons", [i[0] for i in other.get(home).context["nav_items"]], who)
 

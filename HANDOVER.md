@@ -221,7 +221,7 @@ The details for each are in the README.
 - **Start date is required** everywhere a film is added. Missing ones show as a chip on Projects and a dashboard KPI.
 - **Extra work:** paid per film, no accepting needed. The `revision_charge` field holds a paid revision's charge.
 
-**Addons (editors):** `addons` view in `ops/views/team.py`, `templates/team/addons.html`, `static/addons.js` (the design engine: styles and their looks in `STYLES`, PNG/SVG export with fonts embedded as data URLs, which the CSP allows), `static/addons.css`, fonts in `static/fonts/addons/` (subset to Latin with fonttools; Cinzel without ligatures so names never get a joined "HI"). Permission `addons.use` (editors only).
+**Addons (editors):** `addons` view in `ops/views/team.py`, `templates/team/addons.html`, `static/addons.js` (the design engine: styles and their looks in `STYLES`, PNG/SVG export with fonts embedded as data URLs, which the CSP allows), `static/addons.css`, fonts in `static/fonts/addons/` (subset to Latin with fonttools; Cinzel without ligatures so names never get a joined "HI"). Permission `addons.use` (editors and team leads).
 
 ## 8. Parked ideas (discussed; the owner said "don't implement" for now)
 
