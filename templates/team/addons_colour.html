@@ -1,12 +1,13 @@
 {% extends "base.html" %}{% load static %}
 {% block title %}Colour first round{% endblock %}
-{% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'addons_colour.js' %}" defer></script>{% endblock %}
+{% block scripts %}<link rel="stylesheet" href="{% static 'addons.css' %}"><script src="{% static 'rwgrade.js' %}" defer></script><script src="{% static 'addons_colour.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="head ad-head"><div><h1>Addons</h1><p>Little tools for your films. Everything is made right here in your browser.</p></div></div>
 {% include "team/_addons_tabs.html" with tab="colour" %}
 <div class="col-stack" data-colour data-luts="{{ luts_json }}" data-lut-url="{% url 'addon_luts' %}" data-csrf="{{ csrf_token }}">
   <section class="card">
     <div class="title"><h2>Colour first round</h2><span class="small muted">The tool does round one, you do round two in Premiere.</span></div>
+    <p class="cc-panel-tip small"><b>Faster: do it inside Premiere.</b> The <a href="{% url 'grade_panel' %}">Red Wed Grade panel ({{ panel_version }})</a> grades your open sequence with one click: no export, and it checks the result in Premiere itself. This page is for when you don't have the panel.</p>
     <ol class="cc-steps small">
       <li><b>Export</b> your teaser, trailer or highlight from Premiere (the whole sequence, from its start) and drop it below. It stays on your computer.</li>
       <li>Pick the <b>agency look</b> (a LUT), or none. Check the before / after and nudge it if you like.</li>

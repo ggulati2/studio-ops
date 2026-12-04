@@ -1,35 +1,92 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Red Wed Grade</title>
 <style>
-  body{font:12px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif;background:#232323;color:#e6e6e6;margin:0;padding:14px}
-  h1{font-size:15px;margin:0 0 2px}p{margin:6px 0;color:#b9b9b9}
-  .box{border:1px solid #3a3a3a;border-radius:8px;padding:10px;margin:10px 0;background:#2a2a2a}
-  button{font:inherit;padding:7px 12px;border-radius:6px;border:1px solid #555;background:#3a3a3a;color:#fff;cursor:pointer}
-  button.primary{background:#a51c24;border-color:#a51c24}button:disabled{opacity:.45;cursor:default}
-  input[type=file]{width:100%;color:#ccc}label{display:flex;gap:6px;align-items:center;margin:6px 0}
-  .ok{color:#7fd18b}.err{color:#ff8a80}.muted{color:#8d8d8d}b{color:#fff}
-  ol{padding-left:18px;margin:6px 0;color:#b9b9b9}
+  :root{--bg:#232323;--box:#2a2a2a;--line:#3a3a3a;--ink:#e6e6e6;--dim:#a9a9a9;--mute:#8a8a8a;--red:#a51c24}
+  *{box-sizing:border-box}
+  body{font:12px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:12px}
+  h1{font-size:15px;margin:0}h2{font-size:12px;margin:0 0 6px;color:#fff}p{margin:5px 0;color:var(--dim)}
+  .box{border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0;background:var(--box)}
+  button{font:inherit;padding:7px 11px;border-radius:6px;border:1px solid #555;background:#3a3a3a;color:#fff;cursor:pointer}
+  button.primary{background:var(--red);border-color:var(--red);font-weight:600}button:disabled{opacity:.45;cursor:default}
+  button.small{padding:4px 8px;font-size:11px}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  label{display:flex;gap:6px;align-items:center;margin:5px 0;color:var(--dim)}
+  .slider{display:block;margin:7px 0}.slider span{float:right;color:#fff}.slider input{width:100%}
+  input[type=text],input[type=password]{width:100%;background:#1b1b1b;border:1px solid #444;color:#fff;border-radius:5px;padding:6px}
+  .bar{height:5px;background:#1b1b1b;border-radius:3px;overflow:hidden;margin:8px 0 4px}.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
+  .ok{color:#7fd18b}.err{color:#ff8a80}.muted{color:var(--mute)}b{color:#fff}
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:5px;margin-top:8px}
+  .shot{position:relative;border:1px solid transparent;border-radius:5px;overflow:hidden;cursor:pointer;background:#111;padding:0}
+  .shot img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+  .shot i{position:absolute;left:4px;bottom:4px;width:8px;height:8px;border-radius:50%}
+  .shot.ref{border-color:#c9a227}.shot.ref::after{content:"Reference";position:absolute;top:2px;left:2px;font-size:9px;background:#c9a227;color:#111;padding:0 4px;border-radius:3px}
+  details summary{cursor:pointer;color:#fff;font-weight:600}
+  .luts{margin-top:6px}.lut{display:flex;justify-content:space-between;gap:6px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+  [hidden]{display:none!important}
 </style></head>
 <body>
   <h1>Red Wed Grade</h1>
-  <p class="muted">Round one from Studio Ops → real Lumetri settings on your clips. Round two is yours.</p>
+  <p class="muted" id="seq">Looking for your sequence…</p>
+
   <div class="box">
-    <ol>
-      <li>Click the timeline of the sequence you exported.</li>
-      <li>Choose the <b>grade file</b> (…_grade.json) from Studio Ops.</li>
-      <li>Press <b>Apply</b>. Every clip gets Lumetri values you can change.</li>
-    </ol>
-    <input type="file" id="file" accept=".json,application/json">
-    <p id="summary" class="muted">No grade file yet.</p>
-    <label><input type="checkbox" id="sel"> Only the clips I've selected</label>
-    <button class="primary" id="apply" disabled>Apply</button>
-    <button id="remove">Remove (reset Lumetri basics)</button>
+    <h2>Round one, on this sequence</h2>
+    <p>Matches every clip to one look: same brightness, contrast, colour and saturation, so shots from different cameras and light sit together. Real Lumetri values you can change (round two is yours).</p>
+    <label><input type="checkbox" id="onlySel"> Only the clips I've selected</label>
+    <label title="After grading, the panel takes the stills again and corrects any clip that didn't land. Takes about twice as long."><input type="checkbox" id="verify" checked> Check in Premiere and correct (more accurate)</label>
+    <label title="One still per clip instead of three: faster, a little less steady."><input type="checkbox" id="quick"> Quick (one still per clip)</label>
+    <div class="row">
+      <button class="primary" id="grade">Grade sequence</button>
+      <button id="match" title="Select the clip that looks right (grade it by hand if you like), then match every other clip to it">Match to selected clip</button>
+      <button id="cancel" hidden>Stop</button>
+    </div>
+    <div class="bar" id="barBox" hidden><i id="bar"></i></div>
     <p id="status"></p>
   </div>
-  <div class="box" id="lookbox" hidden>
-    <p><b>Agency look:</b> <span id="look"></span></p>
-    <p class="muted">Add an Adjustment Layer over the whole sequence → Lumetri Color → Creative → Look → Browse → choose the .cube file from Studio Ops.</p>
+
+  <div class="box" id="after" hidden>
+    <h2>Adjust everything at once</h2>
+    <label class="slider" title="0%: every scene looks the same. Higher: night or stage scenes stay a little darker or warmer, as shot.">Keep scene mood <span id="o-mood">30%</span><input type="range" id="mood" min="0" max="100" value="30"></label>
+    <label class="slider">Strength <span id="o-strength">100%</span><input type="range" id="strength" min="0" max="150" value="100" data-nudge></label>
+    <label class="slider">Warmth <span id="o-warmth">0</span><input type="range" id="warmth" min="-30" max="30" value="0" data-nudge></label>
+    <label class="slider">Brightness <span id="o-bright">0</span><input type="range" id="bright" min="-50" max="50" value="0" data-nudge></label>
+    <label class="slider">Contrast <span id="o-contrast">0</span><input type="range" id="contrast" min="-30" max="30" value="0" data-nudge></label>
+    <label class="slider">Saturation <span id="o-sat">0</span><input type="range" id="sat" min="-30" max="30" value="0" data-nudge></label>
+    <div class="row"><button class="small" id="undo">Undo the grade</button><button class="small" id="recheck">Check again in Premiere</button></div>
+    <p class="muted" id="summary"></p>
+    <div class="shots" id="shots"></div>
+    <p class="muted">Click a clip to jump to it. Same dot colour = same scene.</p>
   </div>
-  <p class="muted" id="seq"></p>
+
+  <div class="box">
+    <details id="lutBox">
+      <summary>Agency looks (LUTs)</summary>
+      <p>Get the agency LUTs saved in Studio Ops into Lumetri's <b>Look</b> list.</p>
+      <div id="connect">
+        <p class="muted">Studio Ops → Addons → Colour first round → Premiere panel → <b>Make a panel key</b>, then paste it here.</p>
+        <input type="text" id="server" placeholder="Studio Ops address">
+        <input type="password" id="key" placeholder="Panel key" style="margin-top:5px">
+        <div class="row" style="margin-top:6px"><button class="small" id="connectBtn">Connect</button></div>
+      </div>
+      <div id="lutList" hidden>
+        <div class="row"><button class="small" id="refresh">Refresh</button><button class="small" id="openLuts">Open the LUT folder</button><button class="small" id="forget">Disconnect</button></div>
+        <div class="luts" id="luts"></div>
+      </div>
+      <p id="lutStatus" class="muted"></p>
+      <p class="muted">After adding: restart Premiere, put an Adjustment Layer over the sequence → Lumetri Color → Creative → Look → choose it.</p>
+    </details>
+  </div>
+
+  <div class="box">
+    <details>
+      <summary>Grade file from the Studio Ops page</summary>
+      <p class="muted">If you made the grade in the browser (Addons → Colour first round), apply its file here.</p>
+      <input type="file" id="file" accept=".json,application/json">
+      <p id="fileSummary" class="muted">No grade file yet.</p>
+      <div class="row"><button id="apply" disabled>Apply file</button><button id="remove">Reset Lumetri basics</button></div>
+      <p id="fileStatus"></p>
+    </details>
+  </div>
+  <p class="muted" id="ver"></p>
+<script src="js/rwgrade.js"></script>
 <script src="panel.js"></script>
 </body></html>

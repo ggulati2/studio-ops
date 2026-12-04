@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="in.redwed.grade" ExtensionBundleVersion="1.0.0" ExtensionBundleName="Red Wed Grade"
+<ExtensionManifest Version="7.0" ExtensionBundleId="in.redwed.grade" ExtensionBundleVersion="2.0.0" ExtensionBundleName="Red Wed Grade"
   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="in.redwed.grade.panel" Version="1.0.0"/>
+    <Extension Id="in.redwed.grade.panel" Version="2.0.0"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -21,6 +21,10 @@
         <Resources>
           <MainPath>./index.html</MainPath>
           <ScriptPath>./host.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
         </Resources>
         <Lifecycle>
           <AutoVisible>true</AutoVisible>
@@ -29,7 +33,7 @@
           <Type>Panel</Type>
           <Menu>Red Wed Grade</Menu>
           <Geometry>
-            <Size><Height>560</Height><Width>360</Width></Size>
+            <Size><Height>720</Height><Width>380</Width></Size>
             <MinSize><Height>300</Height><Width>260</Width></MinSize>
           </Geometry>
         </UI>

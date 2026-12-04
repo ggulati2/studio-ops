@@ -85,3 +85,4 @@
 .am-k.dia{background:rgba(23,190,187,.45)}.am-k.duck{background:rgba(165,28,36,.35)}
 .cc-shot.hero{outline:2px solid var(--gold,#c9a227);outline-offset:1px}
 .cc-shot.hero::after{content:"Reference";position:absolute;top:4px;left:4px;font-size:10px;background:var(--gold,#c9a227);color:#111;padding:1px 5px;border-radius:4px}
+.cc-panel-tip{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:var(--surface-2,rgba(0,0,0,.04));border:1px solid var(--line,rgba(0,0,0,.08))}

@@ -2583,6 +2583,7 @@ class AddonsColour(SeededTestCase):
         r = c.get("/addons/colour/")
         self.assertContains(r, "data-video-in")
         self.assertContains(r, "/static/addons_colour.")
+        self.assertContains(r, "/static/rwgrade.")                       # the shared engine
         self.assertContains(r, 'href="/addons/audio/"')
         self.assertContains(c.get("/addons/"), 'href="/addons/colour/"')
         self.assertEqual(self.login("nikhil").get("/addons/colour/").status_code, 200)
@@ -2635,7 +2636,51 @@ class AddonsColour(SeededTestCase):
             self.assertIn(f, names)
         mode = z.getinfo("RedWedGrade/install-mac.command").external_attr >> 16
         self.assertTrue(mode & 0o111)                                     # runs with a double click
-        self.assertIn("in.redwed.grade", z.read("RedWedGrade/CSXS/manifest.xml").decode())
+        manifest = z.read("RedWedGrade/CSXS/manifest.xml").decode()
+        self.assertIn("in.redwed.grade", manifest)
+        self.assertIn("--enable-nodejs", manifest)                       # the panel reads Premiere's stills from disk
+        self.assertIn("RedWedGrade/js/rwgrade.js", names)                 # the same engine as the page
+        self.assertIn("function grade(shots, opts)", z.read("RedWedGrade/js/rwgrade.js").decode())
+        cfg = json.loads(z.read("RedWedGrade/config.json"))
+        self.assertEqual(cfg["server"], "http://testserver/")
+        self.assertNotIn("key", cfg)                                     # never a key in the download
+        for fn in ("rwClips", "rwFrame", "rwWrite", "rwRead", "rwDisable", "rwApply"):
+            self.assertIn(f"function {fn}(", z.read("RedWedGrade/host.jsx").decode())
+
+    def test_panel_key_and_luts(self):
+        import hashlib
+        from ops.models import AddonLut, PanelKey
+        lut = AddonLut.objects.create(name="BRC warm", agency=Agency.objects.get(code="BRC"), data=_cube(3), size=3)
+        c = self.login("pratik")
+        self.assertContains(c.get("/addons/grade-panel/"), "Make a panel key")
+        r = c.post("/addons/grade-panel/", {"op": "make"})
+        key = r.context["new_key"]
+        self.assertTrue(key.startswith("rwg_"))
+        self.assertContains(r, key)
+        row = PanelKey.objects.get(user__username="pratik")
+        self.assertEqual(row.digest, hashlib.sha256(key.encode()).hexdigest())   # only the hash is kept
+        self.assertNotContains(c.get("/addons/grade-panel/"), key)               # shown once
+        anon = self.client_class()
+        got = anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key}").json()
+        self.assertEqual([x["name"] for x in got["luts"]], ["BRC warm"])
+        cube = anon.get(f"/addons/panel/luts/{lut.pk}/", HTTP_AUTHORIZATION=f"Key {key}")
+        self.assertIn("LUT_3D_SIZE 3", cube.content.decode())
+        self.assertIsNotNone(PanelKey.objects.get(pk=row.pk).last_used)
+        for bad in ("", "Key nope", f"Bearer {key}", f"Key {key}x"):
+            self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=bad).status_code, 401, bad)
+        self.assertEqual(anon.post("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key}").status_code, 405)
+        # a new key replaces the old one; removing it stops the panel
+        key2 = c.post("/addons/grade-panel/", {"op": "make"}).context["new_key"]
+        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key}").status_code, 401)
+        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key2}").status_code, 200)
+        c.post("/addons/grade-panel/", {"op": "revoke"})
+        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key2}").status_code, 401)
+        # a key only works while its person may use Addons
+        key3 = c.post("/addons/grade-panel/", {"op": "make"}).context["new_key"]
+        from django.contrib.auth import get_user_model
+        get_user_model().objects.filter(username="pratik").update(is_active=False)
+        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key3}").status_code, 401)
+        self.assertEqual(self.login("ag").post("/addons/grade-panel/", {"op": "make"}).status_code, 403)
 
     def test_audio_page(self):
         r = self.login("pratik").get("/addons/audio/")
