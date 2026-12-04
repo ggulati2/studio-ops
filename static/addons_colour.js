@@ -18,7 +18,7 @@
   function final(sh) { return E.final(sh.base, state.nudge); }
   function render(img, v, out) { return E.render(img, v, out, state.lut, state.nudge.lutmix / 100); }
   function grade(hero) { state.groups = E.grade(state.shots, {hero: hero, mood: state.mood, groups: state.groups}); return state.groups.length; }
-  var state = {file: null, dur: 0, shots: [], sel: 0, lut: null, lutName: "", nudge: {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0, lutmix: 100}, mood: 30, hero: null, groups: null};
+  var state = {file: null, dur: 0, shots: [], sel: 0, lut: null, lutName: "", nudge: {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0, lutmix: 100}, mood: 10, hero: null, groups: null};
   function say(t, l) { if (window.StudioToast) window.StudioToast(t, {level: l || "info"}); }
   function tc(s) { s = Math.max(0, s); var m = Math.floor(s / 60), x = s - m * 60; return m + ":" + (x < 10 ? "0" : "") + x.toFixed(1); }
 

@@ -11,11 +11,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from .. import addons as A
 from ..audit import record
-from ..models import AddonFont, AddonLut, Agency, PanelKey, Project
-from ..rbac import has_perm, requires, requires_any, requires_panel_key
+from ..models import AddonFont, AddonLut, Agency, Project
+from ..rbac import has_perm, requires, requires_any
 
 __all__ = ["addons", "addon_font", "addons_library", "addons_colour", "addon_luts", "addon_lut", "addons_audio",
-           "grade_panel", "grade_panel_zip", "panel_luts", "panel_lut"]
+           "grade_panel", "grade_panel_zip"]
 
 MAX_FONT = 3 * 1024 * 1024
 
@@ -217,36 +217,8 @@ def addons_audio(request):
 
 @requires("addons.use")
 def grade_panel(request):
-    """The Premiere panel: download, how to use it, and the person's panel key (for agency LUTs).
-    POST op=make: a new key (shown once, the old one stops working); op=revoke: no key."""
-    new_key = None
-    if request.method == "POST":
-        op = request.POST.get("op")
-        PanelKey.objects.filter(user=request.user).delete()
-        if op == "make":
-            import hashlib
-            import secrets
-            new_key = "rwg_" + secrets.token_urlsafe(24)
-            PanelKey.objects.create(user=request.user, digest=hashlib.sha256(new_key.encode()).hexdigest(), hint=new_key[-4:])
-            record(request, "addons.panel_key", "made")
-        else:
-            record(request, "addons.panel_key", "removed")
-            messages.success(request, "Panel key removed. The panel can't read LUTs until you make a new one.")
-            return redirect("grade_panel")
-    key = PanelKey.objects.filter(user=request.user).first()
-    return render(request, "team/grade_panel.html", {"version": panel_version(), "new_key": new_key, "key": key})
-
-
-@requires_panel_key("addons.use")
-def panel_luts(request):
-    """The panel's list of agency LUTs."""
-    return JsonResponse({"ok": True, "luts": json.loads(_luts_json())})
-
-
-@requires_panel_key("addons.use")
-def panel_lut(request, pk):
-    lut = get_object_or_404(AddonLut, pk=pk)
-    return HttpResponse(lut.data, content_type="text/plain; charset=utf-8")
+    """The Premiere panel: download and how to use it."""
+    return render(request, "team/grade_panel.html", {"version": panel_version()})
 
 
 @requires("addons.use")
@@ -263,8 +235,7 @@ def grade_panel_zip(request):
                 z.writestr(info, f.read_bytes())
         # the matching engine is shared with the Colour first round page: one copy, in static/
         z.write(settings.BASE_DIR / "static" / "rwgrade.js", "RedWedGrade/js/rwgrade.js")
-        # where Studio Ops lives (for agency LUTs); no key in here, that's pasted in the panel
-        z.writestr("RedWedGrade/config.json", json.dumps({"server": request.build_absolute_uri("/"), "version": panel_version()}))
+        z.writestr("RedWedGrade/config.json", json.dumps({"version": panel_version()}))
     resp = HttpResponse(buf.getvalue(), content_type="application/zip")
     resp["Content-Disposition"] = f'attachment; filename="RedWedGrade-{panel_version()}.zip"'
     return resp

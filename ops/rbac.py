@@ -135,40 +135,6 @@ def requires(*perms):
     return deco
 
 
-def requires_panel_key(*perms):
-    """For the Red Wed Grade panel (a program, no browser session): the person's panel key in
-    "Authorization: Key …" instead of a login, and every listed permission. GET only."""
-    unknown = set(perms) - set(PERMISSIONS)
-    if unknown:
-        raise ValueError(f"Unknown permission(s): {unknown}")
-
-    def deco(view):
-        @wraps(view)
-        def wrapper(request, *args, **kwargs):
-            import hashlib
-
-            from django.http import JsonResponse
-            from django.utils import timezone
-
-            from .models import PanelKey
-            if request.method != "GET":
-                return JsonResponse({"ok": False, "error": "Read only."}, status=405)
-            auth = request.headers.get("Authorization", "")
-            key = auth[4:].strip() if auth.startswith("Key ") else ""
-            pk = PanelKey.objects.select_related("user").filter(digest=hashlib.sha256(key.encode()).hexdigest()).first() if key else None
-            if not pk or not pk.user.is_active or not set(perms) <= perms_of(pk.user):
-                return JsonResponse({"ok": False, "error": "That panel key isn't valid. Make a new one in Studio Ops."}, status=401)
-            now = timezone.now()
-            if not pk.last_used or (now - pk.last_used).total_seconds() > 3600:
-                PanelKey.objects.filter(pk=pk.pk).update(last_used=now)
-            request.user = pk.user
-            request.role = role_of(pk.user)
-            return view(request, *args, **kwargs)
-        wrapper.required_perms = perms
-        return wrapper
-    return deco
-
-
 # ---------------------------------------------------------------- object-level scope
 def can_review_in_pod(user, project):
     """A TL may review only films whose editor is in the TL's own pod (admins: any)."""

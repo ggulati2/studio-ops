@@ -1204,19 +1204,6 @@ class AddonFont(models.Model):
         return self.family
 
 
-class PanelKey(models.Model):
-    """The key the Red Wed Grade panel (inside Premiere) uses to read agency LUTs. One per person;
-    only a hash is stored, the key is shown once. Read-only access to LUTs, nothing else."""
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="panel_key")
-    digest = models.CharField(max_length=64, unique=True)
-    hint = models.CharField(max_length=8, blank=True)
-    created = models.DateTimeField(auto_now_add=True)
-    last_used = models.DateTimeField(null=True, blank=True)
-
-    def __str__(self):
-        return f"Panel key of {self.user}"
-
-
 class AddonLut(models.Model):
     """A colour look (.cube LUT) saved for the colour first round, usually an agency's look.
     Kept as text; editors and team leads pick it instead of uploading the file each time."""

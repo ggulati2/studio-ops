@@ -7,7 +7,8 @@
       clip's values toward one look; they're written as real Lumetri settings;
    4. with "Check in Premiere": the stills are taken again, what real Lumetri made of the values
       is compared with the engine's model, and every clip is solved again with that difference.
-   Needs Node in the panel (manifest: --enable-nodejs --mixed-context) for files and https. */
+   5. Use a LUT: any .cube / .3dl / .look from the computer goes into Lumetri's own LUT folders.
+   Needs Node in the panel (manifest: --enable-nodejs --mixed-context) for files. */
 (function () {
   "use strict";
   var cep = window.__adobe_cep__, E = window.RWGrade, TICKS = 254016000000;
@@ -15,7 +16,7 @@
   var fs = req && req("fs"), pathM = req && req("path"), os = req && req("os");
   var $ = function (id) { return document.getElementById(id); };
   var S = {shots: [], groups: null, hero: null, busy: false, stop: false, undo: null, info: null, pw: 96, ph: 54,
-           nudge: {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0}, mood: 30};
+           nudge: {strength: 100, warmth: 0, bright: 0, contrast: 0, sat: 0}, mood: 10};
   var COLORS = ["#e4572e", "#17bebb", "#ffc914", "#76b041", "#9b5de5", "#f15bb5", "#00bbf9", "#fee440", "#c9ada7", "#8ac926"];
 
   function status(html, cls) { $("status").className = cls || ""; $("status").innerHTML = html || ""; }
@@ -168,7 +169,7 @@
       var verify = $("verify").checked;
       var probes = await withCleanTimeline(p.others, function () { return capture(p.shots, "Looking at clip", 0.02, verify ? 0.47 : 0.92, true); });
       p.shots.forEach(function (sh, i) { sh.probe = probes[i]; E.prepare(sh, S.pw, S.ph); });
-      S.shots = p.shots; S.hero = hero; S.groups = null; S.gain = S.gain || null;   // what we learnt about this Premiere's Lumetri stays for the session
+      S.shots = p.shots; S.hero = hero; S.groups = null; S.gain = S.gain || null; S.landed = null; S.heroReal = null;   // what we learnt about this Premiere's Lumetri stays for the session
       status("Matching the clips…"); await wait(20);
       S.groups = E.grade(S.shots, {hero: hero, mood: S.mood, gain: S.gain});
       var w = await writeAll(); written = true; S.undo = before;
@@ -195,15 +196,53 @@
       cleanTmp();
     }
   }
-  /* what did real Lumetri do? take the stills again, measure, and solve again with the difference */
+  /* what did real Lumetri do? take the stills again and measure every clip. Two things are learnt:
+     how strongly this Premiere's Lumetri acts compared with the engine's model (gain, the same for
+     every clip), and what each clip did differently on top of that (its own error). Every clip is
+     solved again with both, written, and looked at once more: a clip that came out further from
+     where it should be than before gets its earlier values back. */
   async function check(from, to) {
-    var info = await refreshSeq(), others = plan(info, false, true).others;
-    var outs = await withCleanTimeline(others, function () { return capture(S.shots, "Checking clip", from, to, true); });
-    var list = S.shots.filter(function (sh) { return sh !== S.hero; });
-    S.gain = E.calibrate(list, list.map(function (sh) { return outs[S.shots.indexOf(sh)]; }), values);
-    status("Correcting…"); await wait(20);
-    S.groups = E.grade(S.shots, {hero: S.hero, mood: S.mood, groups: S.groups, gain: S.gain});
+    var info = await refreshSeq(), others = plan(info, false, true).others, mid = from + (to - from) / 2;
+    var list = S.shots.filter(function (sh) { return sh !== S.hero; }), idx = function (sh) { return S.shots.indexOf(sh); };
+    var outs = await withCleanTimeline(others, function () { return capture(S.shots, "Checking clip", from, mid, true); });
+    S.gain = E.calibrate(list, list.map(function (sh) { return outs[idx(sh)]; }), values);
+    E.residual(list, list.map(function (sh) { return outs[idx(sh)]; }), values, S.gain);
+    if (S.hero) S.heroReal = E.realLook(S.hero, outs[idx(S.hero)]);      // the reference as Premiere really shows it
+    var before = list.map(function (sh) { return {base: sh.base, err: sh.err, real: sh.real, thumb: sh.thumb, vals: values(sh)}; });
+    status("Correcting every clip…"); await wait(20);
+    S.groups = E.grade(S.shots, {hero: S.hero, mood: S.mood, groups: S.groups, gain: S.gain, heroReal: S.heroReal});
     await writeAll();
+    var outs2 = await withCleanTimeline(others, function () { return capture(S.shots, "Checking the correction, clip", mid, to, true); });
+    var back = [], landed = 0;
+    list.forEach(function (sh, i) {
+      var b = before[i], now = E.realLook(sh, outs2[idx(sh)]), m1 = E.miss(b.real, sh.goal), m2 = E.miss(now, sh.goal);
+      b.vals2 = values(sh); b.real2 = now;
+      if (m2 > m1 * 1.05) {                       // worse than before: put the earlier values back
+        sh.base = b.base; sh.err = b.err; sh.real = b.real; sh.thumb = b.thumb; sh.miss = m1; back.push(sh);
+      } else {
+        E.residual([sh], [outs2[idx(sh)]], values, S.gain); sh.miss = m2;
+      }
+      if (sh.miss < 1) landed++;
+    });
+    if (back.length) await host("rwWrite", back.map(function (sh) { return {id: sh.id, v: values(sh)}; }));
+    // one more round for the clips still visibly off: each has been seen twice now, which shows how
+    // strongly Lumetri acts on that clip; aim from there. Each clip keeps the best of its three tries.
+    var again = list.filter(function (sh) { return sh.miss >= 1; });
+    if (again.length && !S.stop) {
+      var keep = again.map(function (sh) { return {base: sh.base, err: sh.err, real: sh.real, thumb: sh.thumb, miss: sh.miss}; });
+      status("Fine-tuning " + again.length + " clips…"); await wait(20);
+      again.forEach(function (sh) { var b = before[list.indexOf(sh)]; sh.base = E.solve(sh, E.secant(sh, b.vals, b.real, b.vals2, b.real2, S.gain)); });
+      await host("rwWrite", again.map(function (sh) { return {id: sh.id, v: values(sh)}; }));
+      var outs3 = await withCleanTimeline(others, function () { return capture(again, "Fine-tuning clip", to, to, true); });
+      var undo3 = [];
+      again.forEach(function (sh, i) {
+        var r3 = E.realLook(sh, outs3[i]), m3 = E.miss(r3, sh.goal);
+        if (m3 > keep[i].miss) { sh.base = keep[i].base; sh.err = keep[i].err; sh.real = keep[i].real; sh.thumb = keep[i].thumb; undo3.push(sh); }
+        else { E.residual([sh], [outs3[i]], values, S.gain); sh.miss = m3; if (m3 < 1) landed++; }
+      });
+      if (undo3.length) await host("rwWrite", undo3.map(function (sh) { return {id: sh.id, v: values(sh)}; }));
+    }
+    S.landed = {n: landed, of: list.length};
   }
   function showShots() {
     var box = $("shots"); box.innerHTML = "";
@@ -213,7 +252,8 @@
       b.addEventListener("click", function () { host("rwPlayhead", sh.times[Math.floor((sh.times.length - 1) / 2)]).catch(function () {}); });
       box.appendChild(b);
     });
-    $("summary").textContent = S.shots.length + " clips in " + S.groups.length + " scenes" + (S.hero ? " · matched to " + S.hero.name : " · matched to the film's look");
+    $("summary").textContent = S.shots.length + " clips in " + S.groups.length + " scenes" + (S.hero ? " · matched to " + S.hero.name : " · matched to the film's look") +
+      (S.landed ? " · checked in Premiere: " + S.landed.n + " of " + S.landed.of + " clips land within a just-visible difference" : "");
   }
 
   /* sliders: no new stills needed, only the sums and the Lumetri values */
@@ -222,7 +262,7 @@
     clearTimeout(tmr);
     tmr = setTimeout(function () {
       if (S.busy || !S.shots.length) return;
-      if (full) S.groups = E.grade(S.shots, {hero: S.hero, mood: S.mood, groups: S.groups, gain: S.gain});
+      if (full) S.groups = E.grade(S.shots, {hero: S.hero, mood: S.mood, groups: S.groups, gain: S.gain, heroReal: S.heroReal});
       writeAll().then(function () { status("Updated.", "ok"); showShots(); }).catch(function (e) { status(esc(e.message), "err"); });
     }, 350);
   }
@@ -253,71 +293,71 @@
     }).catch(function (e) { status(esc(e.message), "err"); });
   });
 
-  /* ---------------- agency LUTs from Studio Ops → Lumetri's Look list ---------------- */
-  var store = {get: function (k) { try { return localStorage.getItem("rw." + k) || ""; } catch (e) { return ""; } },
-               set: function (k, v) { try { if (v) localStorage.setItem("rw." + k, v); else localStorage.removeItem("rw." + k); } catch (e) { /* fine */ } }};
+  /* ---------------- any LUT → Lumetri's lists ---------------- */
+  // Lumetri reads the user's LUT folders: Creative (the Look list) and Technical (Input LUT list)
+  function lutDir(kind) {
+    var base = process.platform === "win32" ? pathM.join(process.env.APPDATA || pathM.join(os.homedir(), "AppData", "Roaming"), "Adobe", "Common", "LUTs")
+                                            : pathM.join(os.homedir(), "Library", "Application Support", "Adobe", "Common", "LUTs");
+    return pathM.join(base, kind);
+  }
+  var LUT_EXT = /\.(cube|3dl|look)$/i, KINDS = {Creative: "Look", Technical: "Input LUT"};
   function lutStatus(t, cls) { $("lutStatus").className = cls || "muted"; $("lutStatus").innerHTML = t; }
-  function get(url, key) {
-    return new Promise(function (res, rej) {
-      if (!req) return rej(new Error("This panel needs Premiere Pro 2021 or newer."));
-      var mod = /^https:/.test(url) ? req("https") : req("http");
-      var r = mod.get(url, {headers: {"Authorization": "Key " + key, "Accept": "application/json, text/plain"}}, function (resp) {
-        var chunks = []; resp.on("data", function (c) { chunks.push(c); });
-        resp.on("end", function () {
-          var body = Buffer.concat(chunks).toString("utf8");
-          if (resp.statusCode === 401 || resp.statusCode === 403) return rej(new Error("Studio Ops didn't accept the key. Make a new one and paste it again."));
-          if (resp.statusCode !== 200) return rej(new Error("Studio Ops answered " + resp.statusCode + ". Check the address."));
-          res(body);
-        });
-      });
-      r.on("error", function () { rej(new Error("Couldn't reach Studio Ops. Check the address and your internet.")); });
-      r.setTimeout(30000, function () { r.destroy(); rej(new Error("Studio Ops took too long (it may be waking up). Try again in a minute.")); });
-    });
+  function lutKind() { var r = document.querySelector('input[name="lutKind"]:checked'); return r ? r.value : "Creative"; }
+  function safeName(n) { return n.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim(); }
+  function checkLut(name, text) {          // a quick look that it really is a LUT (Premiere shows broken ones as an error)
+    if (/\.cube$/i.test(name)) { E.parseCube(text); return; }
+    if (/\.3dl$/i.test(name) && !/^\s*\d+(\s+\d+){2,}/m.test(text)) throw new Error("no");
+    if (/\.look$/i.test(name) && !/<look/i.test(text)) throw new Error("no");
   }
-  function server() { var s = ($("server").value || "").trim().replace(/\/+$/, ""); return s && !/^https?:\/\//.test(s) ? "https://" + s : s; }
-  function lutDir() {
-    return process.platform === "win32" ? pathM.join(process.env.APPDATA || pathM.join(os.homedir(), "AppData", "Roaming"), "Adobe", "Common", "LUTs", "Creative")
-                                        : pathM.join(os.homedir(), "Library", "Application Support", "Adobe", "Common", "LUTs", "Creative");
-  }
-  function lutFile(l) { return "RW " + ((l.agency ? l.agency + " " : "") + l.name).replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim() + ".cube"; }
-  function loadLuts() {
-    lutStatus("Loading…");
-    return get(server() + "/addons/panel/luts/", store.get("key")).then(function (body) {
-      var d = JSON.parse(body), box = $("luts"); box.innerHTML = "";
-      $("connect").hidden = true; $("lutList").hidden = false;
-      if (!d.luts.length) { lutStatus("No LUTs in Studio Ops yet. Save one on the Colour first round page."); return; }
-      d.luts.forEach(function (l) {
-        var have = fs && fs.existsSync(pathM.join(lutDir(), lutFile(l)));
+  function listLuts() {
+    var box = $("luts"); box.innerHTML = "";
+    if (!fs) return;
+    var n = 0;
+    Object.keys(KINDS).forEach(function (kind) {
+      var dir = lutDir(kind), files = [];
+      try { files = fs.readdirSync(dir).filter(function (f) { return LUT_EXT.test(f); }).sort(); } catch (e) { /* no folder yet */ }
+      files.forEach(function (f) {
+        n++;
         var row = document.createElement("div"); row.className = "lut";
-        row.innerHTML = "<span>" + (l.agency ? "<b>" + esc(l.agency) + "</b> · " : "") + esc(l.name) + "</span>";
-        var b = document.createElement("button"); b.className = "small"; b.textContent = have ? "Added ✓ (update)" : "Add to Lumetri";
+        row.innerHTML = '<span><span class="tag">' + KINDS[kind] + "</span>" + esc(f.replace(LUT_EXT, "")) + "</span>";
+        var b = document.createElement("button"); b.className = "small"; b.textContent = "Remove";
         b.addEventListener("click", function () {
-          b.disabled = true;
-          get(server() + "/addons/panel/luts/" + l.id + "/", store.get("key")).then(function (text) {
-            fs.mkdirSync(lutDir(), {recursive: true});
-            fs.writeFileSync(pathM.join(lutDir(), lutFile(l)), text);
-            b.textContent = "Added ✓"; lutStatus("Added <b>" + esc(lutFile(l).replace(/\.cube$/, "")) + "</b>. Restart Premiere to see it under Lumetri → Creative → Look.", "ok");
-          }).catch(function (e) { lutStatus(esc(e.message), "err"); }).then(function () { b.disabled = false; });
+          if (!window.confirm("Remove " + f + " from Lumetri's " + KINDS[kind] + " list? (Clips using it keep their look until Premiere restarts.)")) return;
+          try { fs.unlinkSync(pathM.join(dir, f)); lutStatus("Removed " + esc(f) + "."); } catch (e) { lutStatus("Couldn't remove it: " + esc(e.message), "err"); }
+          listLuts();
         });
         row.appendChild(b); box.appendChild(row);
       });
-      lutStatus(d.luts.length + " looks in Studio Ops.");
-    }).catch(function (e) { lutStatus(esc(e.message), "err"); $("connect").hidden = false; $("lutList").hidden = true; });
+    });
+    if (!n) box.innerHTML = '<p class="muted">No LUTs of yours in Lumetri yet.</p>';
   }
-  $("connectBtn").addEventListener("click", function () {
-    if (!server() || !$("key").value.trim()) return lutStatus("Fill in the address and the key.", "err");
-    store.set("server", server()); store.set("key", $("key").value.trim()); $("key").value = "";
-    loadLuts();
+  $("lutPick").addEventListener("click", function () { $("lutFile").click(); });
+  $("lutFile").addEventListener("change", function () {
+    var files = Array.prototype.slice.call(this.files), kind = lutKind(), added = [], bad = [];
+    this.value = "";
+    if (!fs) return lutStatus("This panel needs Premiere Pro 2021 or newer.", "err");
+    Promise.all(files.map(function (f) {
+      return new Promise(function (res, rej) { var rd = new FileReader(); rd.onload = function () { res(rd.result); }; rd.onerror = rej; rd.readAsText(f); }).then(function (text) {
+        if (!LUT_EXT.test(f.name)) throw new Error("no");
+        checkLut(f.name, text);
+        fs.mkdirSync(lutDir(kind), {recursive: true});
+        fs.writeFileSync(pathM.join(lutDir(kind), safeName(f.name)), text);
+        added.push(f.name.replace(LUT_EXT, ""));
+      }).catch(function () { bad.push(f.name); });
+    })).then(function () {
+      var msg = added.length ? "Added <b>" + esc(added.join(", ")) + "</b> to Lumetri's " + KINDS[kind] + " list. <b>Restart Premiere</b> to see " + (added.length > 1 ? "them" : "it") + "." : "";
+      if (bad.length) msg += (msg ? "<br>" : "") + '<span class="err">' + esc(bad.join(", ")) + (bad.length > 1 ? " aren't" : " isn't") + " a LUT Premiere can read.</span>";
+      lutStatus(msg, added.length ? "ok" : "err");
+      listLuts();
+    });
   });
-  $("refresh").addEventListener("click", loadLuts);
-  $("forget").addEventListener("click", function () { store.set("key", ""); $("connect").hidden = false; $("lutList").hidden = true; $("luts").innerHTML = ""; lutStatus("Disconnected."); });
   $("openLuts").addEventListener("click", function () {
-    try { fs.mkdirSync(lutDir(), {recursive: true}); req("child_process").exec((process.platform === "win32" ? "explorer " : "open ") + JSON.stringify(lutDir())); }
-    catch (e) { lutStatus(esc(lutDir())); }
+    var dir = lutDir(lutKind());
+    try { fs.mkdirSync(dir, {recursive: true}); req("child_process").exec((process.platform === "win32" ? "explorer " : "open ") + JSON.stringify(dir)); }
+    catch (e) { lutStatus(esc(dir)); }
   });
-  $("lutBox").addEventListener("toggle", function () { if (this.open && store.get("key") && !$("luts").children.length) loadLuts(); });
 
-  /* ---------------- a grade file made on the Studio Ops page ---------------- */
+  /* ---------------- a grade file made on the Colour first round web page ---------------- */
   var gradeFile = null;
   $("file").addEventListener("change", function () {
     var f = this.files[0]; if (!f) return;
@@ -353,8 +393,8 @@
       var ext = decodeURI(String(cep.getSystemPath("extension")).replace(/^file:\/{2,3}/, process.platform === "win32" ? "" : "/"));
       cfg = JSON.parse(fs.readFileSync(pathM.join(ext, "config.json"), "utf8"));
     } catch (e) { /* not in Premiere, or no config */ }
-    $("server").value = store.get("server") || cfg.server || "";
-    $("ver").textContent = "Red Wed Grade " + (cfg.version || "") + (cfg.server ? " · " + cfg.server.replace(/^https?:\/\//, "").replace(/\/$/, "") : "");
+    $("ver").textContent = "Red Wed Grade " + (cfg.version || "");
+    listLuts();
     if (!cep) { status("This only works inside Premiere Pro (Window → Extensions → Red Wed Grade).", "err"); return; }
     refreshSeq().catch(function () {});
     window.addEventListener("focus", function () { if (!S.busy) refreshSeq().catch(function () {}); });

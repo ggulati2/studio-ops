@@ -2642,45 +2642,12 @@ class AddonsColour(SeededTestCase):
         self.assertIn("RedWedGrade/js/rwgrade.js", names)                 # the same engine as the page
         self.assertIn("function grade(shots, opts)", z.read("RedWedGrade/js/rwgrade.js").decode())
         cfg = json.loads(z.read("RedWedGrade/config.json"))
-        self.assertEqual(cfg["server"], "http://testserver/")
-        self.assertNotIn("key", cfg)                                     # never a key in the download
-        for fn in ("rwClips", "rwFrame", "rwWrite", "rwRead", "rwDisable", "rwApply"):
+        self.assertEqual(set(cfg), {"version"})                          # nothing about Studio Ops in the panel
+        panel = z.read("RedWedGrade/panel.js").decode()
+        self.assertNotIn("Authorization", panel)
+        self.assertIn("LUTs", panel)                                     # any LUT goes into Lumetri's lists
+        for fn in ("rwClips", "rwFrame", "rwWrite", "rwRead", "rwDisable"):
             self.assertIn(f"function {fn}(", z.read("RedWedGrade/host.jsx").decode())
-
-    def test_panel_key_and_luts(self):
-        import hashlib
-        from ops.models import AddonLut, PanelKey
-        lut = AddonLut.objects.create(name="BRC warm", agency=Agency.objects.get(code="BRC"), data=_cube(3), size=3)
-        c = self.login("pratik")
-        self.assertContains(c.get("/addons/grade-panel/"), "Make a panel key")
-        r = c.post("/addons/grade-panel/", {"op": "make"})
-        key = r.context["new_key"]
-        self.assertTrue(key.startswith("rwg_"))
-        self.assertContains(r, key)
-        row = PanelKey.objects.get(user__username="pratik")
-        self.assertEqual(row.digest, hashlib.sha256(key.encode()).hexdigest())   # only the hash is kept
-        self.assertNotContains(c.get("/addons/grade-panel/"), key)               # shown once
-        anon = self.client_class()
-        got = anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key}").json()
-        self.assertEqual([x["name"] for x in got["luts"]], ["BRC warm"])
-        cube = anon.get(f"/addons/panel/luts/{lut.pk}/", HTTP_AUTHORIZATION=f"Key {key}")
-        self.assertIn("LUT_3D_SIZE 3", cube.content.decode())
-        self.assertIsNotNone(PanelKey.objects.get(pk=row.pk).last_used)
-        for bad in ("", "Key nope", f"Bearer {key}", f"Key {key}x"):
-            self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=bad).status_code, 401, bad)
-        self.assertEqual(anon.post("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key}").status_code, 405)
-        # a new key replaces the old one; removing it stops the panel
-        key2 = c.post("/addons/grade-panel/", {"op": "make"}).context["new_key"]
-        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key}").status_code, 401)
-        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key2}").status_code, 200)
-        c.post("/addons/grade-panel/", {"op": "revoke"})
-        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key2}").status_code, 401)
-        # a key only works while its person may use Addons
-        key3 = c.post("/addons/grade-panel/", {"op": "make"}).context["new_key"]
-        from django.contrib.auth import get_user_model
-        get_user_model().objects.filter(username="pratik").update(is_active=False)
-        self.assertEqual(anon.get("/addons/panel/luts/", HTTP_AUTHORIZATION=f"Key {key3}").status_code, 401)
-        self.assertEqual(self.login("ag").post("/addons/grade-panel/", {"op": "make"}).status_code, 403)
 
     def test_audio_page(self):
         r = self.login("pratik").get("/addons/audio/")

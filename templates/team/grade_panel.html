@@ -15,29 +15,24 @@
 <section class="card"><h2>Using it</h2>
 <ol class="helper-steps">
   <li>Open the teaser / trailer / highlight sequence and click its timeline.</li>
-  <li>Press <b>Grade sequence</b>. The panel takes a few stills of every clip, finds the scenes and matches every clip to one look: same brightness, contrast, colour and saturation. With <b>Check in Premiere and correct</b> on, it looks again and fixes any clip that didn't land (about twice as long; a 60-clip teaser takes a few minutes).</li>
+  <li>Press <b>Grade sequence</b>. The panel takes a few stills of every clip, finds the scenes and matches every clip to one look: same brightness, contrast, colour and saturation. With <b>Check in Premiere and correct</b> on (recommended), it then looks at every clip as Premiere really shows it, corrects each one that didn't land, checks again and fine-tunes the ones still off. Each clip keeps its best try. About three times as long: a 60-clip teaser takes a few minutes.</li>
   <li>Like one clip best? Select it (grade it by hand first if you want) and press <b>Match to selected clip</b>: every other clip is matched to it.</li>
   <li><b>Keep scene mood</b>, <b>Strength</b>, <b>Warmth</b>, <b>Brightness</b>, <b>Contrast</b>, <b>Saturation</b> change every clip at once. Click a thumbnail to jump to that clip.</li>
   <li>Each clip now has Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks and Saturation in Lumetri (Basic Correction). Change any of them: that's round two. <b>Undo the grade</b> puts back what was there.</li>
 </ol></section>
-<section class="card"><h2>Agency looks (LUTs) in the panel</h2>
-<p class="small">The panel can put the agency LUTs saved in Studio Ops into Lumetri's <b>Look</b> list. It needs your panel key (it can only read LUTs, nothing else).</p>
-{% if new_key %}
-  <p class="small"><b>Your panel key</b> (shown only now: copy it into the panel's <b>Agency looks</b> section):</p>
-  <p><input type="text" class="input" readonly value="{{ new_key }}" style="width:100%;font-family:monospace" aria-label="Panel key"></p>
-{% elif key %}
-  <p class="small muted">You have a panel key ending in <b>…{{ key.hint }}</b>, made {{ key.created|date:"j M Y" }}{% if key.last_used %}, last used {{ key.last_used|date:"j M Y" }}{% endif %}.</p>
-{% endif %}
-<form method="post" class="actions">{% csrf_token %}
-  <button class="btn" name="op" value="make">{% if key %}Make a new key (the old one stops working){% else %}Make a panel key{% endif %}</button>
-  {% if key %}<button class="btn ghost" name="op" value="revoke">Remove my key</button>{% endif %}
-</form>
-<p class="small muted" style="margin:6px 0 0">In the panel: Agency looks → paste the key → <b>Add to Lumetri</b> on a look → restart Premiere → Adjustment Layer over the sequence → Lumetri Color → Creative → Look → choose it.</p></section>
+<section class="card"><h2>Use a LUT</h2>
+<p class="small">In the panel, <b>Use a LUT → Load LUT…</b> takes any <code>.cube</code>, <code>.3dl</code> or <code>.look</code> from your computer and puts it into Lumetri's own list, for every project:</p>
+<ul class="small" style="margin:0;padding-left:18px">
+  <li><b>As a look</b> (Lumetri → Creative → Look): the agency or film look. Put it on an Adjustment Layer over the graded clips.</li>
+  <li><b>As an input LUT</b> (Lumetri → Basic Correction → Input LUT): for log footage. Set it on those clips <b>before</b> Grade sequence, so the grade matches what you'll see.</li>
+</ul>
+<p class="small muted" style="margin:6px 0 0">Restart Premiere once after adding LUTs. The panel lists the LUTs it finds there; Remove takes one out.</p></section>
 <section class="card"><h2>Good to know</h2>
 <ul class="small" style="margin:0;padding-left:18px">
   <li>Only footage is graded (nested sequences too). Titles, graphics and adjustment layers are switched off for a moment while the stills are taken, and come back on by themselves.</li>
   <li>Clips hidden under another clip are left alone. A clip's existing Lumetri basics are replaced; its curves, Creative look and masks stay.</li>
   <li>It's a first round: exposure, white balance, contrast, highlights and shadows, saturation, and matching shots of the same scene. Masks, skies and skin work stay with you.</li>
-  <li>Made a grade on the Studio Ops page instead? The panel's <b>Grade file from the Studio Ops page</b> section applies it.</li>
+  <li>Clips still look apart? Set <b>Keep scene mood</b> to 0% (every scene the same) and press <b>Check again in Premiere</b>. Or grade the clip you like by hand and use <b>Match to selected clip</b>.</li>
+  <li>Got a grade file from the Colour first round web page? The panel's <b>Apply a grade file</b> section applies it.</li>
 </ul></section>
 {% endblock %}

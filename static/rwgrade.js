@@ -163,7 +163,7 @@
     m.t = mc.t; m.g = mc.g; m.nt = gc.t; m.ng = gc.g;       // colour as it finally comes out (contrast and saturation move it a little too)
     return m;
   }
-  var STEER = [["exposure", "p50", 0.15, -1.5, 1.5], ["contrast", "spread", 6, -30, 35], ["blacks", "p5", 8, -30, 30], ["saturation", "sat", 8, 65, 140]];
+  var STEER = [["exposure", "p50", 0.15, -2, 2], ["contrast", "spread", 6, -35, 40], ["blacks", "p5", 8, -35, 35], ["saturation", "sat", 8, 45, 145]];
   function solve(sh, tgt) {
     var wb = wbFor(tgt.t - sh.in.t, tgt.g - sh.in.g);
     var v = {temperature: wb.temperature, tint: wb.tint, exposure: 0, contrast: 0, saturation: 100}, tn = tones(sh);
@@ -182,11 +182,11 @@
     }
     return v;
   }
-  function aim(shots, groups, hero, mood) {     // each shot's target
+  function aim(shots, groups, hero, mood, heroReal) {     // each shot's target (heroReal: the reference clip as Premiere really shows it)
     mood = mood / 100;
     var film = {}, ref, from, hs = hero && groups[hero.group];
     ["p50", "p5", "spread", "nt", "ng", "sat"].forEach(function (k) { film[k] = median(shots.map(function (sh) { return sh.in[k]; })); });
-    if (hero) { ref = measureWith(hero, hero.base); from = hs.in; }
+    if (hero) { ref = heroReal || measureWith(hero, hero.base); from = hs.in; }
     else {
       from = film;
       ref = {                                          // a healthy version of the film's own look
@@ -205,8 +205,8 @@
         // how far the scene's neutrals should move (all of it, or part in dark scenes), applied to the scene as a whole.
         // Warm décor or a red stage isn't a cast: a scene moves a limited way, and less when little in it is truly grey.
         var wantT = ref.nt + (sc.nt - from.nt) * mood, wantG = ref.ng + (sc.ng - from.ng) * mood;
-        var sure = gp.list.filter(function (sh) { return sh.masks.grey; }).length / gp.list.length * 0.5 + 0.5;
-        gp.aim = {t: sc.t + clamp((wantT - sc.nt) * tr * sure, -0.45, 0.45), g: sc.g + clamp((wantG - sc.ng) * tr * sure, -0.15, 0.15)};
+        var sure = gp.list.filter(function (sh) { return sh.masks.grey; }).length / gp.list.length * 0.3 + 0.7;
+        gp.aim = {t: sc.t + clamp((wantT - sc.nt) * tr * sure, -0.6, 0.6), g: sc.g + clamp((wantG - sc.ng) * tr * sure, -0.2, 0.2)};
       }
       gp.aim.p50 = clamp(ref.p50 * rel("p50", 0.02)(sc), 0.18, 0.55);
       gp.aim.p5 = clamp(ref.p5 * rel("p5", 0.01)(sc), 0.0, 0.16);
@@ -231,10 +231,27 @@
   /* opts: {hero, mood (0-100), groups (reuse), gain (from calibrate: how strongly real Lumetri
      acts compared with the model; the model is asked for less or more so Premiere lands on target)} */
   var MKEYS = ["p50", "p5", "spread", "sat", "t", "g"];
-  function predicted(sh, gain) {         // what this shot will look like in Premiere: the model's change, times how strongly real Lumetri does it
-    var m = measureWith(sh, sh.base);
+  function predictedWith(sh, v, gain) { // what these values will look like in Premiere: the model's change, times how strongly real Lumetri does it, plus what this clip did differently last time
+    var m = measureWith(sh, v);
     if (gain) MKEYS.forEach(function (k) { if (gain[k]) m[k] = sh.in[k] + (m[k] - sh.in[k]) * gain[k]; });
+    if (sh.err) MKEYS.forEach(function (k) { m[k] += sh.err[k] || 0; });
     return m;
+  }
+  function predicted(sh, gain) { return predictedWith(sh, sh.base, gain); }
+  function realLook(sh, img) { var r = look(img), mc = colour(img, sh.masks.mid), gc = colour(img, sh.masks.grey || sh.masks.mid); r.t = mc.t; r.g = mc.g; r.nt = gc.t; r.ng = gc.g; return r; }
+  /* how far a clip's picture is from where it should be (one number; 1 ≈ just visible) */
+  var TOL = {p50: 0.012, p5: 0.012, spread: 0.025, sat: 0.015, t: 0.035, g: 0.025};
+  function miss(a, goal) { var e = 0; MKEYS.forEach(function (k) { var d = (a[k] - goal[k]) / TOL[k]; e += d * d; }); return Math.sqrt(e / MKEYS.length); }
+  /* per clip: what real Lumetri made of this clip that the model (with the gain) didn't expect.
+     The next grade asks the model for that much less, so this clip lands where it should. */
+  function residual(shots, outs, vals, gain) {
+    shots.forEach(function (sh, i) {
+      if (!outs[i]) return;
+      var real = realLook(sh, outs[i]), old = sh.err; sh.err = null;
+      var pred = predictedWith(sh, vals(sh), gain), e = {};
+      MKEYS.forEach(function (k) { e[k] = clamp((real[k] - pred[k]) * 0.85, -0.25, 0.25); });
+      sh.err = e; sh.real = real; sh.miss = sh.goal ? miss(real, sh.goal) : null;
+    });
   }
   /* After Premiere has applied the values: compare what real Lumetri did with what the model
      expected, over all clips at once. Lumetri differs from the model by a factor (its Temperature
@@ -242,6 +259,7 @@
      outs[i]: shot i's probe as Premiere rendered it (same moments); vals(sh): the values applied. */
   function calibrate(shots, outs, vals) {
     var acc = {}, gain = {};
+    shots.forEach(function (sh) { sh.err = null; });
     MKEYS.forEach(function (k) { acc[k] = [0, 0]; });
     var EPS = {p50: 0.01, p5: 0.008, spread: 0.02, sat: 0.01, t: 0.03, g: 0.02};
     shots.forEach(function (sh, i) {
@@ -256,15 +274,33 @@
     MKEYS.forEach(function (k) { gain[k] = acc[k][1] > 0 ? clamp(acc[k][0] / acc[k][1], 0.4, 2.5) : 1; });
     return gain;
   }
+  function toModel(sh, t, gain) {        // the target the model must reach so that real Lumetri reaches t (gain, and this clip's own error)
+    var o = {}; Object.keys(t).forEach(function (k) {
+      var want = t[k] - (sh.err && sh.err[k] || 0);
+      o[k] = gain && gain[k] ? sh.in[k] + (want - sh.in[k]) / gain[k] : want;
+    });
+    return o;
+  }
+  /* a clip seen twice in Premiere (values v1 → picture r1, values v2 → picture r2): how strongly
+     Lumetri acts on this clip, per measure, from the two; the model target that should put it on
+     its goal (sh.goal). Like a person nudging a slider: it moved this much last time, so … */
+  var STEP_EPS = {p50: 0.006, p5: 0.005, spread: 0.012, sat: 0.006, t: 0.02, g: 0.012};
+  function secant(sh, v1, r1, v2, r2, gain) {
+    var m1 = measureWith(sh, v1), m2 = measureWith(sh, v2), o = {};
+    MKEYS.forEach(function (k) {
+      var dm = m2[k] - m1[k], dr = r2[k] - r1[k];
+      var slope = Math.abs(dm) > STEP_EPS[k] && dr * dm > 0 ? clamp(dr / dm, 0.35, 3) : (gain && gain[k]) || 1;
+      var bestM = Math.abs(r1[k] - sh.goal[k]) < Math.abs(r2[k] - sh.goal[k]) ? [m1[k], r1[k]] : [m2[k], r2[k]];
+      o[k] = bestM[0] + clamp((sh.goal[k] - bestM[1]) / slope, -0.3, 0.3);
+    });
+    return o;
+  }
   function grade(shots, opts) {
     var hero = opts.hero || null, groups = opts.groups || scenes(shots);
     if (hero) hero.base = hero.base || identity();
-    aim(shots, groups, hero, opts.mood == null ? 30 : opts.mood);
+    aim(shots, groups, hero, opts.mood == null ? 10 : opts.mood, opts.heroReal);
     var gain = opts.gain || null;
-    function forModel(sh, t) {           // the target the model must reach so that real Lumetri reaches t
-      if (!gain) return t;
-      var o = {}; Object.keys(t).forEach(function (k) { o[k] = gain[k] ? sh.in[k] + (t[k] - sh.in[k]) / gain[k] : t[k]; }); return o;
-    }
+    function forModel(sh, t) { sh.goal = {}; Object.keys(t).forEach(function (k) { sh.goal[k] = t[k]; }); return toModel(sh, t, gain); }
     shots.forEach(function (sh) { sh.target = forModel(sh, sh.target); });
     shots.forEach(function (sh) { if (sh !== hero) sh.base = solve(sh, sh.target); });
     // shots of one scene first match each other: where some couldn't reach the aim (a value at its
@@ -274,7 +310,7 @@
       if (gp.list.length < 2 || !list.length) return;
       var got = gp.list.map(function (sh) { return predicted(sh, gain); }), aim = {};
       ["p50", "p5", "spread", "sat", "t", "g"].forEach(function (k) {
-        aim[k] = hero && hero.group === gp.list[0].group ? got[gp.list.indexOf(hero)][k] : median(got.map(function (x) { return x[k]; }));
+        aim[k] = hero && hero.group === gp.list[0].group ? (opts.heroReal || got[gp.list.indexOf(hero)])[k] : median(got.map(function (x) { return x[k]; }));
       });
       var off = gp.list.some(function (sh, i) { return Math.abs(got[i].t - aim.t) > 0.03 || Math.abs(got[i].g - aim.g) > 0.02 || Math.abs(got[i].p50 - aim.p50) > 0.01 || Math.abs(got[i].sat - aim.sat) > 0.015; });
       if (off) list.forEach(function (sh) { sh.target = forModel(sh, aim); sh.base = solve(sh, sh.target); });
@@ -316,6 +352,6 @@
 
   global.RWGrade = {KEYS: KEYS, LIN: LIN, identity: identity, parseCube: parseCube, measure: measure, signature: signature, masks: masks,
                     colour: colour, look: look, prepare: prepare, grade: grade, solve: solve, measureWith: measureWith, render: render,
-                    final: final, clamp: clamp, median: median, calibrate: calibrate, predicted: predicted};
+                    final: final, clamp: clamp, median: median, calibrate: calibrate, predicted: predicted, residual: residual, realLook: realLook, miss: miss, forModel: toModel, secant: secant};
   if (typeof module !== "undefined" && module.exports) module.exports = global.RWGrade;
 })(typeof window !== "undefined" ? window : globalThis);

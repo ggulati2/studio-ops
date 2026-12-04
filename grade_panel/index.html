@@ -10,9 +10,9 @@
   button.primary{background:var(--red);border-color:var(--red);font-weight:600}button:disabled{opacity:.45;cursor:default}
   button.small{padding:4px 8px;font-size:11px}
   .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-  label{display:flex;gap:6px;align-items:center;margin:5px 0;color:var(--dim)}
+  label{display:flex;gap:6px;align-items:center;margin:5px 0;color:var(--dim)}label span{flex:1}
+  .tag{font-size:10px;color:#111;background:#c9a227;border-radius:3px;padding:0 4px;margin-right:4px}
   .slider{display:block;margin:7px 0}.slider span{float:right;color:#fff}.slider input{width:100%}
-  input[type=text],input[type=password]{width:100%;background:#1b1b1b;border:1px solid #444;color:#fff;border-radius:5px;padding:6px}
   .bar{height:5px;background:#1b1b1b;border-radius:3px;overflow:hidden;margin:8px 0 4px}.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
   .ok{color:#7fd18b}.err{color:#ff8a80}.muted{color:var(--mute)}b{color:#fff}
   .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:5px;margin-top:8px}
@@ -32,7 +32,7 @@
     <h2>Round one, on this sequence</h2>
     <p>Matches every clip to one look: same brightness, contrast, colour and saturation, so shots from different cameras and light sit together. Real Lumetri values you can change (round two is yours).</p>
     <label><input type="checkbox" id="onlySel"> Only the clips I've selected</label>
-    <label title="After grading, the panel takes the stills again and corrects any clip that didn't land. Takes about twice as long."><input type="checkbox" id="verify" checked> Check in Premiere and correct (more accurate)</label>
+    <label title="After grading, the panel looks at every clip in Premiere, corrects each one that didn't land and checks again. Takes about three times as long."><input type="checkbox" id="verify" checked> Check in Premiere and correct (more accurate)</label>
     <label title="One still per clip instead of three: faster, a little less steady."><input type="checkbox" id="quick"> Quick (one still per clip)</label>
     <div class="row">
       <button class="primary" id="grade">Grade sequence</button>
@@ -45,7 +45,7 @@
 
   <div class="box" id="after" hidden>
     <h2>Adjust everything at once</h2>
-    <label class="slider" title="0%: every scene looks the same. Higher: night or stage scenes stay a little darker or warmer, as shot.">Keep scene mood <span id="o-mood">30%</span><input type="range" id="mood" min="0" max="100" value="30"></label>
+    <label class="slider" title="0%: every scene looks the same. Higher: night or stage scenes stay a little darker or warmer, as shot.">Keep scene mood <span id="o-mood">10%</span><input type="range" id="mood" min="0" max="100" value="10"></label>
     <label class="slider">Strength <span id="o-strength">100%</span><input type="range" id="strength" min="0" max="150" value="100" data-nudge></label>
     <label class="slider">Warmth <span id="o-warmth">0</span><input type="range" id="warmth" min="-30" max="30" value="0" data-nudge></label>
     <label class="slider">Brightness <span id="o-bright">0</span><input type="range" id="bright" min="-50" max="50" value="0" data-nudge></label>
@@ -58,28 +58,21 @@
   </div>
 
   <div class="box">
-    <details id="lutBox">
-      <summary>Agency looks (LUTs)</summary>
-      <p>Get the agency LUTs saved in Studio Ops into Lumetri's <b>Look</b> list.</p>
-      <div id="connect">
-        <p class="muted">Studio Ops → Addons → Colour first round → Premiere panel → <b>Make a panel key</b>, then paste it here.</p>
-        <input type="text" id="server" placeholder="Studio Ops address">
-        <input type="password" id="key" placeholder="Panel key" style="margin-top:5px">
-        <div class="row" style="margin-top:6px"><button class="small" id="connectBtn">Connect</button></div>
-      </div>
-      <div id="lutList" hidden>
-        <div class="row"><button class="small" id="refresh">Refresh</button><button class="small" id="openLuts">Open the LUT folder</button><button class="small" id="forget">Disconnect</button></div>
-        <div class="luts" id="luts"></div>
-      </div>
-      <p id="lutStatus" class="muted"></p>
-      <p class="muted">After adding: restart Premiere, put an Adjustment Layer over the sequence → Lumetri Color → Creative → Look → choose it.</p>
-    </details>
+    <h2>Use a LUT</h2>
+    <p>Load any LUT from your computer (<b>.cube</b>, <b>.3dl</b> or <b>.look</b>): an agency look, a film look, your camera's log LUT. It goes into Lumetri's own list, for every project.</p>
+    <label><input type="radio" name="lutKind" value="Creative" checked> <span><b>As a look</b> · Lumetri → Creative → Look. For the agency / film look: put it on an Adjustment Layer over the graded clips.</span></label>
+    <label><input type="radio" name="lutKind" value="Technical"> <span><b>As an input LUT</b> · Lumetri → Basic Correction → Input LUT. For log footage (S-Log, V-Log, C-Log…): set it on those clips <i>before</i> Grade sequence.</span></label>
+    <div class="row"><button id="lutPick">Load LUT…</button><button class="small" id="openLuts">Open the LUT folder</button></div>
+    <input type="file" id="lutFile" accept=".cube,.3dl,.look" multiple hidden>
+    <p id="lutStatus" class="muted"></p>
+    <div class="luts" id="luts"></div>
+    <p class="muted">New LUTs show in Lumetri after Premiere restarts. While grading, adjustment layers are switched off for the stills, so a look on top doesn't change the matching.</p>
   </div>
 
   <div class="box">
     <details>
-      <summary>Grade file from the Studio Ops page</summary>
-      <p class="muted">If you made the grade in the browser (Addons → Colour first round), apply its file here.</p>
+      <summary>Apply a grade file</summary>
+      <p class="muted">Only if someone made the grade on the Colour first round web page and sent you its file.</p>
       <input type="file" id="file" accept=".json,application/json">
       <p id="fileSummary" class="muted">No grade file yet.</p>
       <div class="row"><button id="apply" disabled>Apply file</button><button id="remove">Reset Lumetri basics</button></div>
