@@ -38,7 +38,7 @@
 
   <div class="box" id="start">
     <h2>Round one, on this sequence</h2>
-    <p>Looks at every clip, shows you two looks on a moodboard, and once you pick one, grades every clip to it: one change per scene, with skin, grey things and the subject's brightness matched across shots. Real Lumetri values you can change (round two is yours). The first time, it also learns how your Premiere's Lumetri behaves (about a minute).</p>
+    <p>Looks at every clip, shows you two looks on a moodboard, and once you pick one, grades every clip to it: one change per scene, with skin, grey things and the subject's brightness matched across shots. Real Lumetri values you can change (round two is yours). The first time, it also learns how your Premiere's Lumetri behaves (about a minute). Log footage? It stops first so you can turn it into Rec.709.</p>
     <label><input type="checkbox" id="onlySel"> Only the clips I've selected</label>
     <label title="After grading, the panel looks at every clip as Premiere shows it, corrects each one that didn't land and checks again (up to four looks). Takes about three times as long."><input type="checkbox" id="verify" checked> Check in Premiere and correct (more accurate)</label>
     <label title="One still per clip instead of five: faster, a little less steady."><input type="checkbox" id="quick"> Quick (one still per clip)</label>
@@ -49,6 +49,24 @@
     </div>
     <div class="bar" id="barBox" hidden><i id="bar"></i></div>
     <p id="status"></p>
+  </div>
+
+  <div class="box" id="gate" hidden>
+    <h2>Log footage first</h2>
+    <div class="warn"><b id="gateCount"></b> like log footage (S-Log, V-Log, C-Log, LogC…: very flat and grey): <span id="gateList"></span>.</div>
+    <p>Log has to be turned into normal Rec.709 <b>before</b> grading. The sliders alone only stretch it. Nothing is graded yet.</p>
+    <div class="row" id="gateLutRow"><label><span>Your camera's LUT</span><select id="gateLut"></select></label><button class="primary" id="gateSet">Set it on these clips</button></div>
+    <p class="muted" id="gateNoLut">No input LUTs of yours yet: load your camera maker's log-to-Rec.709 LUT in <b>Use a LUT</b> below, as an input LUT.</p>
+    <p class="muted">Or do it in Premiere: <b>Select them</b>, then Lumetri → Basic Correction → Input LUT (Premiere lists Sony, Canon, Panasonic, ARRI and more). On Premiere 2025 or newer, you can instead right-click → Modify → Interpret Footage → Colour Space Override, or turn on Auto Detect Log in the sequence's colour settings.</p>
+    <div class="row">
+      <button id="gateSelect">Select them</button>
+      <button class="primary" id="gateAgain">I've converted them: look again</button>
+    </div>
+    <div class="row" style="margin-top:6px">
+      <button class="small" id="gateSkip">Grade the rest without them</button>
+      <button class="small" id="gateAnyway">They're not log: grade anyway</button>
+      <button class="small" id="gateCancel">Cancel</button>
+    </div>
   </div>
 
   <div class="box" id="board" hidden>

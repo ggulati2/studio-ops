@@ -106,9 +106,36 @@
       var sl = cal.sliders[x[0]] || (cal.sliders[x[0]] = {});
       sl[x[1] > 0 ? "pos" : "neg"] = {v: Math.abs(x[1]), d: learnCurve(base, x[2])};
     });
+    cal.ok = learnOk(cal);
     return cal;
   }
-  function setCalibration(c) { CAL = c && c.sliders ? c : null; }
+  /* is what was learnt believable? Exposure +1 must brighten the mids clearly (−1 darken them), and
+     every slider must have changed the picture. If not (a still that didn't update, a clip that hides
+     the change), the built-in model is used instead: a slider "learnt" as doing nothing would be
+     pushed to its limit. */
+  function midMove(side) {
+    var t = 0, n = 0;
+    side.d.forEach(function (ch) { for (var i = 50; i <= 200; i++) { t += ch[i]; n++; } });
+    return t / n;
+  }
+  function spreadMove(side) {
+    var t = 0, n = 0;
+    side.d.forEach(function (ch) { for (var i = 20; i <= 235; i++) { t += Math.abs(ch[i]); n++; } });
+    return t / n;
+  }
+  function learnOk(cal) {
+    var s = cal.sliders;
+    if (!s.exposure || !s.exposure.pos || !s.exposure.neg) return false;
+    if (!(midMove(s.exposure.pos) > 0.04 && midMove(s.exposure.neg) < -0.04)) return false;
+    for (var k in s) for (var side in s[k]) if (!(spreadMove(s[k][side]) > 0.003)) return false;
+    return cal.sat > 0.3 && cal.sat < 2.5;
+  }
+  function learnSummary(cal) {           // for the report: how much each learnt move changed mids / overall
+    var o = {}; if (!cal || !cal.sliders) return o;
+    for (var k in cal.sliders) for (var side in cal.sliders[k]) o[k + "_" + side] = [Math.round(midMove(cal.sliders[k][side]) * 1000) / 1000, Math.round(spreadMove(cal.sliders[k][side]) * 1000) / 1000];
+    return o;
+  }
+  function setCalibration(c) { CAL = c && c.sliders && c.ok !== false ? c : null; }
   function calLuts(v) {                  // 3 × 256: what Lumetri makes of each input level with these values
     var luts = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
     for (var c = 0; c < 3; c++) for (var i = 0; i < 256; i++) {
@@ -263,7 +290,7 @@
     sh.in = measureImg(sh.small, sp);
     sh.bars = wf.bars; sh.dropped = wf.dropped;
     // log footage (S-Log, V-Log, C-Log … with no Input LUT): very flat, grey shadows, little colour
-    sh.logLike = sh.in.q98 - sh.in.q02 < 0.55 && sh.in.q02 > 0.06 && sh.in.sat < 0.16;
+    sh.logLike = sh.in.q98 - sh.in.q02 < 0.55 && sh.in.q02 > 0.07 && sh.in.sat < 0.22;
     return sh;
   }
 
@@ -282,8 +309,8 @@
   /* how far each look may move a clip: Natural is a light touch, a reference clip may need more.
      [low, high] per slider, saturation, temperature / tint (±), and the pull towards 0 (lam) */
   var RANGES = {
-    natural: {exposure: [-1.5, 1.5], contrast: [-40, 50], highlights: [-60, 40], shadows: [-40, 60], whites: [-50, 50], blacks: [-50, 50], sat: [70, 135], temperature: 60, tint: 50, lam: 0.022},
-    cinematic: {exposure: [-2, 2], contrast: [-50, 70], highlights: [-80, 50], shadows: [-50, 70], whites: [-60, 60], blacks: [-70, 60], sat: [55, 135], temperature: 80, tint: 60, lam: 0.016},
+    natural: {exposure: [-1, 1], contrast: [-25, 30], highlights: [-40, 30], shadows: [-30, 40], whites: [-35, 35], blacks: [-35, 35], sat: [85, 120], temperature: 30, tint: 20, lam: 0.03},
+    cinematic: {exposure: [-1.5, 1.5], contrast: [-40, 55], highlights: [-70, 40], shadows: [-40, 60], whites: [-50, 50], blacks: [-60, 50], sat: [60, 125], temperature: 50, tint: 35, lam: 0.02},
     reference: {exposure: [-2.5, 2.5], contrast: [-60, 80], highlights: [-90, 60], shadows: [-60, 90], whites: [-70, 80], blacks: [-90, 70], sat: [45, 155], temperature: 90, tint: 80, lam: 0.012}
   };
   var SAT = [35, 165], QW = [0.6, 0.9, 1, 1.3, 1, 0.9, 0.6], LAM = 0.012, LIMIT_NAMES = {exposure: "exposure", contrast: "contrast", highlights: "highlights", shadows: "shadows", whites: "whites", blacks: "blacks", saturation: "saturation", temperature: "warmth", tint: "tint"};
@@ -296,6 +323,23 @@
       for (var r2 = 0; r2 < n; r2++) { if (r2 === c) continue; var f = M[r2][c] / M[c][c]; for (var k = c; k <= n; k++) M[r2][k] -= f * M[c][k]; }
     }
     return M.map(function (r, i) { return Math.abs(r[i]) < 1e-12 ? 0 : r[n] / r[i]; });
+  }
+  /* temperature / tint: a Newton step on the model itself (how far each slider really moves the colour,
+     measured), damped and kept in range. (2.3 assumed a fixed strength; Premiere's tint is about twice
+     that, so the colour swung from side to side until it hit the limit.) */
+  function colourStep(sh, v, tgt) {
+    var o = measureWith(sh, v), rt = tgt.t - o.t, rg = tgt.g - o.g, J = [];
+    [["temperature", 4], ["tint", 4]].forEach(function (p) {
+      var x0 = v[p[0]], h = x0 + p[1] > WB[p[0] === "temperature" ? "t" : "g"] ? -p[1] : p[1];
+      v[p[0]] = x0 + h; var o1 = measureWith(sh, v); v[p[0]] = x0;
+      J.push([(o1.t - o.t) / h, (o1.g - o.g) / h]);
+    });
+    var a = J[0][0], b = J[1][0], c = J[0][1], d = J[1][1], reg = 1e-6, det = (a * a + c * c + reg) * (b * b + d * d + reg) - (a * b + c * d) * (a * b + c * d);
+    if (Math.abs(det) < 1e-12) return;
+    var g1 = a * rt + c * rg, g2 = b * rt + d * rg;          // least squares on the 2 × 2 Jacobian
+    var dT = ((b * b + d * d + reg) * g1 - (a * b + c * d) * g2) / det, dN = ((a * a + c * c + reg) * g2 - (a * b + c * d) * g1) / det;
+    v.temperature = clamp(v.temperature + clamp(dT, -25, 25) * 0.8, -WB.t, WB.t);
+    v.tint = clamp(v.tint + clamp(dN, -25, 25) * 0.8, -WB.g, WB.g);
   }
   function solve(sh, tgt) {
     var R = RANGES[sh.range] || RANGES.natural, lamS = R.lam;
@@ -327,8 +371,7 @@
       var sl = (s1 - s0) / 8;
       if (Math.abs(sl) > 1e-6) v.saturation = clamp(v.saturation + clamp((tgt.sat - s0) / sl, -40, 40) * 0.9, SAT[0], SAT[1]);
       // colour, as it comes out (contrast and saturation move it a little too)
-      var out = measureWith(sh, v), cs = colourShift(v), w2 = wbFor(cs.t + (tgt.t - out.t), cs.g + (tgt.g - out.g));
-      v.temperature = w2.temperature; v.tint = w2.tint;
+      colourStep(sh, v, tgt);
     }
     var lim = [];                        // sliders that ended at their limit: the clip may not reach the look
     T.forEach(function (p) { if (v[p[0]] <= p[2] + (p[3] - p[2]) * 0.01 || v[p[0]] >= p[3] - (p[3] - p[2]) * 0.01) lim.push(LIMIT_NAMES[p[0]]); });
@@ -369,9 +412,9 @@
      film's own; warm: lower t = warmer; cast: how much of a colour cast is taken out, at most castCap */
   var OPTIONS = {
     natural: {name: "Natural", about: "a light touch: your footage's own look, evened out, with casts and skin corrected",
-              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.3, cap: 0.06, satAim: 0.30, satPow: 0.3, satRange: [0.88, 1.12], warm: 0, cast: 0.8, castCap: 0.3},
+              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.3, cap: 0.06, satAim: 0.30, satPow: 0.3, satRange: [0.88, 1.12], warm: 0, cast: 0.6, castCap: 0.15},
     cinematic: {name: "Cinematic", about: "richer contrast, deeper shadows, softer highlights, a little warmer and less saturated",
-                curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.6, cap: 0.12, satAim: 0.22, satPow: 0.5, satRange: [0.75, 1.0], warm: -0.08, cast: 0.9, castCap: 0.45}
+                curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.6, cap: 0.12, satAim: 0.22, satPow: 0.5, satRange: [0.75, 1.0], warm: -0.08, cast: 0.8, castCap: 0.3}
   };
   // within a scene: how much of a clip's own difference from the scene is taken out (framing changes
   // the picture: a wide window shot and a close-up of a scarf shouldn't be forced to the same numbers)
@@ -531,7 +574,7 @@
     return v;
   }
 
-  global.RWGrade = {VERSION: "2.3", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
+  global.RWGrade = {VERSION: "2.4", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, learnSummary: learnSummary, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
                     grade: grade, solve: solve, measureWith: measureWith, realLook: realLook, render: render, final: final, clamp: clamp,
                     median: median, calibrate: calibrate, residual: residual, predicted: predicted, miss: miss, why: why,
                     forModel: toModel, secant: secant};

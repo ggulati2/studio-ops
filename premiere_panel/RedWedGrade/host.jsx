@@ -1,4 +1,4 @@
-/* Red Wed Grade 2.2: runs inside Premiere Pro (ExtendScript, ES3). The panel (panel.js) grades the
+/* Red Wed Grade 2.4: runs inside Premiere Pro (ExtendScript, ES3). The panel (panel.js) grades the
    open sequence itself: it lists the clips (rwClips), takes stills of the timeline (rwFrame, through
    Premiere's QE scripting: exportFramePNG), and writes real Lumetri Color values per clip
    (rwWrite). Nothing is baked in: every slider can be changed afterwards (round two).
@@ -104,10 +104,11 @@ function rwClips() {
       var cl = tr.clips[c], sel = false, off = false;
       try { sel = !!cl.isSelected(); } catch (e2) { /* ignore */ }
       try { off = cl.disabled === true; } catch (e3) { /* ignore */ }
-      var src = "";
+      var src = "", cs = "";
       try { src = String(cl.projectItem.getMediaPath() || cl.projectItem.nodeId || ""); } catch (e4) { /* ignore */ }
+      try { var csp = cl.projectItem.getColorSpace ? cl.projectItem.getColorSpace() : null; if (csp) cs = String(csp.name || ""); } catch (e5) { /* older Premiere */ }
       list.push({id: String(cl.nodeId), name: String(cl.name), start: cl.start.seconds, end: cl.end.seconds,
-                 kind: rwKind(cl), sel: sel, off: off, lum: !!rwLumetri(cl), src: src});
+                 kind: rwKind(cl), sel: sel, off: off, lum: !!rwLumetri(cl), src: src, cs: cs});
     }
     out.tracks.push({index: t, muted: muted, clips: list});
   }
@@ -169,6 +170,50 @@ function rwWrite(list) {
   var names = [];
   for (var k in miss) names.push(k);
   return "OK|" + rwJson({set: set, added: added, lost: lost, missing: names});
+}
+
+/* select exactly these clips in the timeline (so the editor can set their Input LUT in one go) */
+function rwSelect(ids) {
+  var seq = app.project.activeSequence, want = {}, n = 0;
+  if (!seq) return "ERR|The sequence was closed.";
+  for (var i = 0; i < ids.length; i++) want[String(ids[i])] = 1;
+  for (var t = 0; t < seq.videoTracks.numTracks; t++) {
+    var tr = seq.videoTracks[t];
+    for (var c = 0; c < tr.clips.numItems; c++) {
+      var cl = tr.clips[c], on = !!want[String(cl.nodeId)];
+      try { cl.setSelected(on, true); if (on) n++; } catch (e) { /* older Premiere */ }
+    }
+  }
+  return "OK|" + n;
+}
+
+/* try to set Lumetri's Input LUT (Basic Correction) to a LUT file on these clips. Premiere's scripting
+   doesn't document this, so it's a try: the answer says on how many clips the value really changed. */
+function rwInputLut(ids, path) {
+  var seq = app.project.activeSequence;
+  if (!seq) return "ERR|The sequence was closed.";
+  app.enableQE();
+  var qseq = qe.project.getActiveSequence(), set = 0, tried = 0;
+  for (var i = 0; i < ids.length; i++) {
+    var f = rwFind(ids[i]);
+    if (!f) continue;
+    var lum = rwLumetri(f.clip);
+    if (!lum && rwAddLumetri(qseq, f.track, f.clip)) lum = rwLumetri(f.clip);
+    if (!lum) continue;
+    var props = lum.properties;
+    for (var p = 0; p < props.numItems; p++) {
+      if (props[p].displayName != "Input LUT") continue;
+      tried++;
+      var was = "";
+      try { was = String(props[p].getValue()); } catch (e) { /* ignore */ }
+      try { props[p].setValue(path, true); } catch (e2) { /* not allowed */ }
+      var now = "";
+      try { now = String(props[p].getValue()); } catch (e3) { /* ignore */ }
+      if (now != was) set++;
+      break;
+    }
+  }
+  return "OK|" + rwJson({set: set, tried: tried});
 }
 
 /* switch clips off / back on (titles, graphics and adjustment layers while the stills are taken) */

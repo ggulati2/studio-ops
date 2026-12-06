@@ -21,7 +21,7 @@ class PremierePanel(SimpleTestCase):
 
     def test_zip_is_complete(self):
         mod, z = self._build()
-        self.assertEqual(mod.version(), "2.3.0")
+        self.assertEqual(mod.version(), "2.4.0")
         names = z.namelist()
         for f in ("CSXS/manifest.xml", "host.jsx", "index.html", "panel.js", "js/rwgrade.js",
                   "install-windows.bat", "install-mac.command", "README.txt"):

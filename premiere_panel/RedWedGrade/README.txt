@@ -1,10 +1,24 @@
-Red Wed Grade 2.3 · Premiere Pro panel (colour round one)
+Red Wed Grade 2.4 · Premiere Pro panel (colour round one)
 
 Install (once):
   Windows: double-click install-windows.bat
   Mac:     right-click install-mac.command → Open (macOS asks to confirm the first time)
 Then restart Premiere Pro and open Window → Extensions → Red Wed Grade.
-Needs Premiere Pro 2021 (15.0) or newer. Installing 2.3 replaces any older Red Wed Grade.
+Needs Premiere Pro 2021 (15.0) or newer. Installing 2.4 replaces any older Red Wed Grade.
+
+New in 2.4:
+  - Log footage first: if clips look like log (S-Log, V-Log, C-Log, LogC…, or Premiere says the file is
+    log), the panel stops before grading and lists them. "Select them" selects them in the timeline; pick
+    your camera's input LUT and "Set it on these clips" (if Premiere lets the panel; otherwise set
+    Lumetri → Basic Correction → Input LUT yourself), then "I've converted them: look again". Or grade
+    the rest without them, or say they aren't log.
+  - Fixed: colours swinging to magenta / green with Tint at +50 or −50 (Premiere's Tint is stronger than
+    the panel assumed). The panel now measures how far Temperature and Tint move the colour.
+  - Natural is lighter still: exposure ±1, contrast −25..30, saturation 85–120, temperature ±30, tint ±20.
+  - "As shot" is always one of the tries: if grading a clip doesn't clearly bring it closer, it is left
+    as shot (marked "left as shot" in the list). Heavy values only win when they are clearly better.
+  - The learning step checks what it learnt; if it doesn't make sense (e.g. a still didn't update), it
+    uses the built-in model instead of a wrong reading. It learns again once after updating to 2.4.
 
 New in 2.3:
   - The first grade learns how YOUR Premiere's Lumetri behaves (about a minute, once): it moves each

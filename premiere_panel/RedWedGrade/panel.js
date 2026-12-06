@@ -1,4 +1,4 @@
-/* Red Wed Grade 2.3 (Premiere Pro, CEP). Grades the open sequence where it is:
+/* Red Wed Grade 2.4 (Premiere Pro, CEP). Grades the open sequence where it is:
    1. lists the clips (host.jsx rwClips) and plans stills where each clip is the one you see
       (not covered by a clip above it): 5 per clip (1 in Quick);
    2. puts the clips' Lumetri basics back to neutral (remembered for Undo / Cancel), switches
@@ -70,7 +70,7 @@
       var a = c.visible[0], b = c.visible[1], len = b - a, m = Math.min(fr * 2, len * 0.1);
       var fracs = quick || len < 0.9 ? [0.5] : len < 2 ? [0.25, 0.5, 0.75] : [0.12, 0.31, 0.5, 0.69, 0.88];
       var ft = Math.round(fr * TICKS);
-      return {id: c.id, name: c.name, src: c.src || "", start: c.start, end: c.end, track: c.track, lum: c.lum, sel: c.sel,
+      return {id: c.id, name: c.name, src: c.src || "", cs: c.cs || "", start: c.start, end: c.end, track: c.track, lum: c.lum, sel: c.sel,
               times: fracs.map(function (f) { var t = a + m + (len - 2 * m) * f; return String(Math.floor(t / fr) * ft); })};
     }).sort(function (x, y) { return x.start - y.start || y.track - x.track; });
     return {shots: shots, others: others.map(function (c) { return c.id; }), hidden: media.filter(function (c) { return !c.visible; }).length};
@@ -167,7 +167,7 @@
   }
 
   /* ---------------- 0. learn how this Premiere's Lumetri really behaves (once) ---------------- */
-  var CAL_KEY = "rw.lumetri.v1";
+  var CAL_KEY = "rw.lumetri.v2";                  // v2: 2.4 checks what it learnt (v1 could keep a bad reading)
   function loadCal() {
     try { var c = JSON.parse(localStorage.getItem(CAL_KEY) || "null"); E.setCalibration(c); S.cal = c; } catch (e) { S.cal = null; }
     showVer();
@@ -186,6 +186,7 @@
     async function grab(v) {
       if (S.stop) throw new Error("Stopped.");
       await host("rwWrite", [{id: cand.id, v: v}]);
+      await wait(250);                                   // let Premiere redraw the frame with the new values
       var im = await still(t, "L" + (n++));
       g.drawImage(im, 0, 0, c.width, c.height);
       bar(from + (to - from) * n / total);
@@ -198,6 +199,11 @@
       await host("rwWrite", [{id: cand.id, v: E.identity()}]);
     });
     var cal = E.learn(base, list); cal.made = new Date().toISOString(); cal.version = E.VERSION; cal.clip = cand.name;
+    if (!cal.ok) {                                       // not believable: keep the built-in model, try again next time
+      E.setCalibration(null); S.cal = null; S.learnFailed = true;
+      status("Couldn't learn your Premiere's Lumetri reliably this time; using the built-in model."); await wait(600);
+      return;
+    }
     E.setCalibration(cal); S.cal = cal;
     try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) { /* kept for this session only */ }
     S.gain = null;                                       // what was learnt before was about the guessed model
@@ -225,19 +231,22 @@
       var targets = p.shots.filter(function (sh) { return !hero || sh.id !== hero.id; });
       // remember the Lumetri values now (Undo / Cancel), then start every clip from neutral
       before = await host("rwRead", targets.map(function (sh) { return sh.id; }));
+      if (S.keepBefore) { Object.keys(S.keepBefore).forEach(function (id) { if (id in before) before[id] = S.keepBefore[id]; }); S.keepBefore = null; }   // looked again after converting log: Undo still goes back to the start
       var reset = targets.filter(function (sh) { return before[sh.id]; }).map(function (sh) { return {id: sh.id, v: E.identity()}; });
       if (reset.length) { wasReset = true; await host("rwWrite", reset); }
-      var learnNow = !S.cal;
+      var learnNow = !S.cal && !S.learnFailed;
       var probes = await withCleanTimeline(p.others, function () { return capture(p.shots, "Looking at clip", 0.02, learnNow ? 0.6 : hero ? 0.3 : 0.9, true); });
       status("Reading the clips…"); await wait(20);
-      p.shots.forEach(function (sh, i) { sh.probe = probes[i]; E.prepare(sh, S.pw, S.ph, K); });
-      S.hero = hero;
-      if (learnNow) await learnPremiere(p.shots, p.others, 0.6, 0.9);
-      S.shots = p.shots; S.hero = hero; S.groups = null; S.heroReal = null; S.landed = null; S.undo = before; S.hidden = p.hidden; S.t0 = t0;
+      p.shots.forEach(function (sh, i) {
+        sh.probe = probes[i]; sh.thumb0 = sh.thumb; E.prepare(sh, S.pw, S.ph, K);
+        // Premiere's own colour space for the file (2022+) saying log, and the picture still flat: log too
+        if (!sh.logLike && /log/i.test(sh.cs) && sh.in.q98 - sh.in.q02 < 0.7) sh.logLike = true;
+      });
+      var st = {p: p, hero: hero, before: before, t0: t0, learnNow: learnNow, useHero: useHero};
       handedOn = true;
-      if (hero) { lock(false); await gradeWith(null); return; }
-      await showBoard();
-      bar(1); status("Looked at " + S.shots.length + " clips in " + mins((Date.now() - t0) / 1000) + ". Pick a look below.", "ok");
+      var logs = p.shots.filter(function (sh) { return sh.logLike && sh !== hero; });
+      if (logs.length) { showGate(st, logs); return; }   // log first: convert to Rec.709, then grade
+      await proceed(st);
     } catch (e) {
       bar(null);
       var msg = esc(e.message);
@@ -250,6 +259,81 @@
       cleanTmp();
     }
   }
+
+  async function proceed(st) {
+    var p = st.p, hero = st.hero;
+    S.hero = hero;
+    if (st.learnNow) await learnPremiere(p.shots, p.others, 0.6, 0.9);
+    S.shots = p.shots; S.hero = hero; S.groups = null; S.heroReal = null; S.landed = null; S.undo = st.before; S.hidden = p.hidden; S.t0 = st.t0;
+    if (hero) { lock(false); await gradeWith(null); return; }
+    await showBoard();
+    bar(1); status("Looked at " + S.shots.length + " clips in " + mins((Date.now() - st.t0) / 1000) + ". Pick a look below.", "ok");
+  }
+
+  /* ---------------- 1b. log footage: to Rec.709 before grading ----------------
+     Grading log with the basic sliders only stretches it; a log clip needs its camera's conversion
+     (an Input LUT, or Premiere's colour management) first. The panel stops here until that's done. */
+  function showGate(st, logs) {
+    S.gate = {st: st, logs: logs}; S.board = true;
+    $("gateList").textContent = logs.slice(0, 8).map(function (sh) { return sh.name + (sh.cs ? " (" + sh.cs + ")" : ""); }).join(", ") + (logs.length > 8 ? " and " + (logs.length - 8) + " more" : "");
+    $("gateCount").textContent = logs.length + " clip" + (logs.length > 1 ? "s look" : " looks");
+    gateLuts();
+    var tech = document.querySelector('input[name="lutKind"][value="Technical"]'); if (tech) tech.checked = true;   // "Load LUT…" now adds an input LUT
+    $("gate").hidden = false;
+    bar(1); status("Some clips look like log footage: convert them to Rec.709 first (see below).", "err");
+  }
+  function gateLuts() {                  // the editor's input LUTs (Lumetri's Technical folder)
+    var sel = $("gateLut"), keep = sel.value; sel.innerHTML = "";
+    var files = []; try { files = fs.readdirSync(lutDir("Technical")).filter(function (f) { return LUT_EXT.test(f); }).sort(); } catch (e) { /* none yet */ }
+    files.forEach(function (f) { var o = document.createElement("option"); o.value = pathM.join(lutDir("Technical"), f); o.textContent = f.replace(LUT_EXT, ""); sel.appendChild(o); });
+    if (keep) sel.value = keep;
+    $("gateLutRow").hidden = !files.length; $("gateNoLut").hidden = !!files.length;
+  }
+  function closeGate() { S.gate = null; S.board = false; $("gate").hidden = true; ["grade", "match"].forEach(function (b) { $(b).disabled = false; }); }
+  function gateIds(g) { return (g || S.gate).logs.map(function (sh) { return sh.id; }); }
+  async function gateLookAgain() {
+    var g = S.gate; S.keepBefore = g.st.before; closeGate();
+    await analyse(g.st.useHero);
+  }
+  async function gateGo(withoutLogs) {
+    var g = S.gate; if (!g || S.busy) return;
+    lock(true, true);
+    try {
+      closeGate(); S.board = false;
+      if (withoutLogs) {                                 // those clips go back to how they were and aren't graded
+        var ids = gateIds(g), back = {};
+        ids.forEach(function (id) { back[id] = g.st.before[id]; delete g.st.before[id]; });
+        await restore(back);
+        g.st.p.shots = g.st.p.shots.filter(function (sh) { return ids.indexOf(sh.id) < 0; });
+        if (!g.st.p.shots.filter(function (sh) { return sh !== g.st.hero; }).length) throw new Error("Nothing left to grade without the log clips.");
+      } else g.st.p.shots.forEach(function (sh) { sh.logLike = false; });   // the editor says they aren't log
+      await proceed(g.st);
+    } catch (e) {
+      status(esc(e.message), "err");
+      try { await restore(g.st.before); } catch (e2) { /* reported above */ }
+    } finally { if (S.busy) lock(false); }
+  }
+  $("gateSelect").addEventListener("click", function () {
+    host("rwSelect", gateIds()).then(function (n) { status("Selected " + n + " log clip" + (n == 1 ? "" : "s") + " in the timeline.", "ok"); }).catch(function (e) { status(esc(e.message), "err"); });
+  });
+  $("gateSet").addEventListener("click", async function () {
+    var path = $("gateLut").value; if (!path || S.busy) return;
+    try {
+      var r = await host("rwInputLut", gateIds(), path);
+      if (r.set) { status("Input LUT set on " + r.set + " clip" + (r.set > 1 ? "s" : "") + ". Looking again…", "ok"); await gateLookAgain(); return; }
+      await host("rwSelect", gateIds());
+      status("Premiere didn't let the panel set the Input LUT. The log clips are selected: in Lumetri → Basic Correction → Input LUT, pick " + esc($("gateLut").selectedOptions[0].textContent) + ", then press “I've converted them: look again”.", "err");
+    } catch (e) { status(esc(e.message), "err"); }
+  });
+  $("gateAgain").addEventListener("click", function () { if (!S.busy) gateLookAgain(); });
+  $("gateSkip").addEventListener("click", function () { gateGo(true); });
+  $("gateAnyway").addEventListener("click", function () { gateGo(false); });
+  $("gateCancel").addEventListener("click", async function () {
+    var g = S.gate; if (!g || S.busy) return;
+    closeGate();
+    try { await restore(g.st.before); status("Cancelled: the clips are as they were.", "ok"); } catch (e) { status("Couldn't put the old Lumetri values back: check the clips.", "err"); }
+    bar(null);
+  });
 
   /* ---------------- 2. the moodboard ---------------- */
   var OPTS = ["natural", "cinematic"];
@@ -297,7 +381,7 @@
     $("logWarn").hidden = !logs.length;
     if (logs.length) $("logWarn").innerHTML = "<b>" + logs.length + " clip" + (logs.length > 1 ? "s look" : " looks") + " like log footage</b> (very flat and grey): " +
       esc(logs.slice(0, 6).map(function (sh) { return sh.name; }).join(", ")) + (logs.length > 6 ? "…" : "") +
-      ". Best: Cancel, set their Input LUT (Lumetri → Basic Correction), then start again. Otherwise they're stretched as far as the sliders go.";
+      ". They're graded as they are (you chose that): the sliders can only stretch them so far.";
     S.board = true; $("board").hidden = false; lock(false);
     drawBoard();
     $("bmood").value = S.mood; $("o-bmood").textContent = S.mood + "%";
@@ -353,9 +437,17 @@
   }
 
   /* ---------------- 4. check in Premiere ---------------- */
-  function best(sh) {                    // the closest try; among about equally close ones, the gentlest grade
-    var low = sh.tries.reduce(function (a, b) { return b.miss < a.miss ? b : a; }).miss;
-    return sh.tries.filter(function (t) { return t.miss <= low * 1.15 + 0.15; }).reduce(function (a, b) { return E.heavy(b.vals) < E.heavy(a.vals) ? b : a; });
+  /* the try to keep: how close it came, plus a cost for heavy values (Natural should stay light), so
+     a big grade only wins when it is clearly closer. "As shot" (no grade) is always one of the tries. */
+  var WEIGHT = {natural: 0.15, cinematic: 0.08, reference: 0.03};
+  function best(sh) {
+    var w = S.hero ? WEIGHT.reference : (WEIGHT[S.option] || 0.15);
+    function cost(t) { return t.miss + w * E.heavy(t.vals); }
+    return sh.tries.reduce(function (a, b) { return cost(b) < cost(a) ? b : a; });
+  }
+  function asShot(sh) {                  // the clip untouched, as first seen
+    var v = E.identity();
+    return {base: v, vals: values({base: v}), real: E.realLook(sh, sh.probe), err: null, thumb: sh.thumb0 || sh.thumb, miss: E.miss(E.realLook(sh, sh.probe), sh.goal), shot: true};
   }
   function addTry(sh, img) {
     var real = E.realLook(sh, img);
@@ -375,7 +467,7 @@
     list.forEach(function (sh, i) { sh.tries = [{base: sh.base, vals: values(sh), real: E.realLook(sh, mine[i]), err: sh.err, thumb: sh.thumb}]; });
     status("Correcting every clip…"); await wait(20);
     S.groups = E.grade(S.shots, {option: S.option, hero: S.hero, mood: S.mood, groups: S.groups, gain: S.gain, heroReal: S.heroReal});
-    list.forEach(function (sh) { sh.tries[0].miss = E.miss(sh.tries[0].real, sh.goal); });
+    list.forEach(function (sh) { sh.tries[0].miss = E.miss(sh.tries[0].real, sh.goal); sh.tries.push(asShot(sh)); });
     await writeAll();
     // look 2, every clip
     var outs2 = await withCleanTimeline(others, function () { return capture(S.shots, "Checking the correction, clip", cut[1], cut[2], true); });
@@ -398,7 +490,7 @@
     var fix = [];
     list.forEach(function (sh) {
       var b = best(sh), cur = sh.tries[sh.tries.length - 1];
-      sh.base = b.base; sh.err = b.err; sh.real = b.real; sh.thumb = b.thumb; sh.miss = b.miss;
+      sh.base = b.base; sh.err = b.err; sh.real = b.real; sh.thumb = b.thumb; sh.miss = b.miss; sh.keptShot = !!b.shot;
       if (b !== cur) fix.push(sh);
     });
     if (fix.length) await host("rwWrite", fix.map(function (sh) { return {id: sh.id, v: values(sh)}; }));
@@ -410,6 +502,7 @@
     var f = [];
     if (sh === S.hero) return f;
     if (sh.logLike) f.push("looks like log footage: set its Input LUT, then grade again");
+    if (sh.keptShot) { f.push("left as shot: grading it didn't bring it closer to its scene"); return f; }
     if (sh.miss != null && sh.miss >= 1 && sh.real) f.push("still off: " + E.why(sh.real, sh.goal));
     if (sh.limit && sh.limit.length && (sh.miss == null || sh.miss >= 1)) f.push("at the limit of " + sh.limit.join(", "));
     return f;
@@ -470,7 +563,7 @@
     if (!S.shots.length) return;
     function r3(o) { if (!o) return o; var x = {}; Object.keys(o).forEach(function (k) { x[k] = typeof o[k] === "number" ? Math.round(o[k] * 1000) / 1000 : o[k]; }); return x; }
     var rep = {tool: "Red Wed Grade", version: E.VERSION, made: new Date().toISOString(), sequence: S.info && S.info.name, look: S.hero ? "match: " + S.hero.name : S.option,
-               mood: S.mood, nudge: S.nudge, gain: r3(S.gain), landed: S.landed, scenes: S.groups.length, learnt: S.cal ? {made: S.cal.made, clip: S.cal.clip, sat: S.cal.sat} : null,
+               mood: S.mood, nudge: S.nudge, gain: r3(S.gain), landed: S.landed, scenes: S.groups.length, learnt: S.cal ? {made: S.cal.made, clip: S.cal.clip, sat: S.cal.sat, moves: E.learnSummary(S.cal)} : null, learnFailed: !!S.learnFailed,
                clips: S.shots.map(function (sh) { return {name: sh.name, start: sh.start, scene: sh.group, reference: sh === S.hero, measured: r3(sh.in), goal: r3(sh.goal), real: r3(sh.real),
                                                           values: sh === S.hero ? null : values(sh), miss: sh.miss == null ? null : Math.round(sh.miss * 100) / 100, flags: flagsFor(sh),
                                                           bars: sh.bars, droppedStills: sh.dropped}; })};
@@ -519,6 +612,7 @@
     });
     if (keep && Array.prototype.some.call(sel.options, function (o) { return o.value === keep; })) sel.value = keep;
     if (!n) box.innerHTML = '<p class="muted">No LUTs of yours in Lumetri yet.</p>';
+    if (S.gate) gateLuts();
   }
   $("lutPick").addEventListener("click", function () { $("lutFile").click(); });
   $("lutFile").addEventListener("change", function () {
@@ -555,7 +649,7 @@
     window.addEventListener("focus", function () { if (!S.busy) { refreshSeq().catch(function () {}); listLuts(); } });
     $("relearn").addEventListener("click", function () {
       try { localStorage.removeItem(CAL_KEY); } catch (e) { /* fine */ }
-      E.setCalibration(null); S.cal = null; S.gain = null; showVer();
+      E.setCalibration(null); S.cal = null; S.learnFailed = false; S.gain = null; showVer();
       status("The panel will learn your Premiere's Lumetri again on the next grade (about a minute, once).", "ok");
     });
   })();
