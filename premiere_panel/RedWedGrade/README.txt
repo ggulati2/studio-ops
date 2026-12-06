@@ -1,10 +1,16 @@
-Red Wed Grade 2.4 · Premiere Pro panel (colour round one)
+Red Wed Grade 2.5 · Premiere Pro panel (colour round one)
 
 Install (once):
   Windows: double-click install-windows.bat
   Mac:     right-click install-mac.command → Open (macOS asks to confirm the first time)
 Then restart Premiere Pro and open Window → Extensions → Red Wed Grade.
-Needs Premiere Pro 2021 (15.0) or newer. Installing 2.4 replaces any older Red Wed Grade.
+Needs Premiere Pro 2021 (15.0) or newer. Installing 2.5 replaces any older Red Wed Grade.
+
+New in 2.5:
+  - Natural keeps each shot's own light curve. It only eases a scene that is clearly too dark or too
+    bright (at most about a third brighter or a fifth darker), evens out brightness within a scene like
+    an exposure change, and corrects colour casts and skin. It no longer reshapes contrast, so no more
+    lifted blacks, washed-out dark scenes or flattened windows. Cinematic still reshapes the curve.
 
 New in 2.4:
   - Log footage first: if clips look like log (S-Log, V-Log, C-Log, LogC…, or Premiere says the file is

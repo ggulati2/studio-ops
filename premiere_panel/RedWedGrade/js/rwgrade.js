@@ -412,7 +412,8 @@
      film's own; warm: lower t = warmer; cast: how much of a colour cast is taken out, at most castCap */
   var OPTIONS = {
     natural: {name: "Natural", about: "a light touch: your footage's own look, evened out, with casts and skin corrected",
-              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.3, cap: 0.06, satAim: 0.30, satPow: 0.3, satRange: [0.88, 1.12], warm: 0, cast: 0.6, castCap: 0.15},
+              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.3, cap: 0.06, satAim: 0.30, satPow: 0.3, satRange: [0.88, 1.12], warm: 0, cast: 0.6, castCap: 0.15,
+              light: {mid: 0.3, pow: 0.3, gain: [0.8, 1.3], satAim: 0.32, satPow: 0.2, sat: [0.92, 1.1], within: 0.25}},
     cinematic: {name: "Cinematic", about: "richer contrast, deeper shadows, softer highlights, a little warmer and less saturated",
                 curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.6, cap: 0.12, satAim: 0.22, satPow: 0.5, satRange: [0.75, 1.0], warm: -0.08, cast: 0.8, castCap: 0.3}
   };
@@ -456,6 +457,15 @@
       gp.aim = {t: sc.t + dt, g: sc.g + dg};
       gp.skinAfter = gp.skin ? {t: gp.skin.t + dt, g: gp.skin.g + dg} : null;
       if (hero && gp === hs) { QK.forEach(function (k) { gp.aim[k] = ref[k]; }); gp.aim.sat = ref.sat; gp.base = hero.in; return; }
+      if (opt.light && !hero) {        // Natural: the scene keeps its own light curve; only a too dark / too bright scene is eased
+        var L = opt.light, keep = 1 - mood, f = clamp(Math.pow(L.mid / Math.max(0.03, sc.q50), L.pow * keep), L.gain[0], L.gain[1]);
+        QK.forEach(function (k) { gp.aim[k] = sc[k] * f; });
+        gp.aim.q98 = Math.min(gp.aim.q98, Math.max(sc.q98, 0.95)); gp.aim.q90 = Math.min(gp.aim.q90, Math.max(sc.q90, 0.9));
+        monotone(gp.aim);
+        gp.aim.sat = sc.sat * clamp(Math.pow(L.satAim / Math.max(0.03, sc.sat), L.satPow * keep), L.sat[0], L.sat[1]);
+        gp.base = sc;
+        return;
+      }
       var rel = Math.pow(Math.max(0.02, sc.q50) / Math.max(0.02, from.q50), mood * 0.6);
       QK.forEach(function (k) { gp.aim[k] = ref[k] * rel; });
       monotone(gp.aim);
@@ -463,12 +473,22 @@
       gp.base = sc;
     });
     shots.forEach(function (sh) {
-      var gp = groups[sh.group], a = gp.aim, b = gp.base, t = {};
-      // light: the scene's change, then part of the way to the scene
-      QK.forEach(function (k) { var own = sh.in[k] + (a[k] - b[k]); t[k] = own + (a[k] - own) * PULL[k]; });
-      monotone(t);
-      var ratio = a.sat / Math.max(0.02, b.sat), ownS = sh.in.sat * ratio;
-      t.sat = clamp(ownS + (a.sat - ownS) * PULL.sat, sh.in.sat * 0.82, sh.in.sat * 1.2 + 0.01);
+      var gp = groups[sh.group], a = gp.aim, b = gp.base, t = {}, ratio = a.sat / Math.max(0.02, b.sat), ownS = sh.in.sat * ratio;
+      if (opt.light && !hero) {
+        // Natural: the scene's change as a ratio (the clip keeps its own curve: no lifted blacks, no flattened
+        // windows), and a part of the brightness gap to the scene closed like an exposure move
+        var own = {}; QK.forEach(function (k) { own[k] = sh.in[k] * a[k] / Math.max(0.005, b[k]); });
+        var ex = Math.pow(Math.max(0.02, a.q50) / Math.max(0.02, own.q50), opt.light.within);
+        QK.forEach(function (k) { t[k] = own[k] * ex; });
+        t.q98 = Math.min(t.q98, Math.max(sh.in.q98, 0.95)); t.q90 = Math.min(t.q90, Math.max(sh.in.q90, 0.9));
+        monotone(t);
+        t.sat = clamp(ownS, sh.in.sat * 0.9, sh.in.sat * 1.12 + 0.005);
+      } else {
+        // light: the scene's change, then part of the way to the scene
+        QK.forEach(function (k) { var own2 = sh.in[k] + (a[k] - b[k]); t[k] = own2 + (a[k] - own2) * PULL[k]; });
+        monotone(t);
+        t.sat = clamp(ownS + (a.sat - ownS) * PULL.sat, sh.in.sat * 0.82, sh.in.sat * 1.2 + 0.01);
+      }
       // colour: the scene's change, then this clip's skin (or its grey things) onto the scene's
       var dt = a.t - b.t, dg = a.g - b.g, ct = 0, cg = 0;
       if (sh.in.st != null && gp.skinAfter) { ct = (gp.skinAfter.t - (sh.in.st + dt)) * 0.5; cg = (gp.skinAfter.g - (sh.in.sg + dg)) * 0.5; }
@@ -574,7 +594,7 @@
     return v;
   }
 
-  global.RWGrade = {VERSION: "2.4", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, learnSummary: learnSummary, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
+  global.RWGrade = {VERSION: "2.5", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, learnSummary: learnSummary, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
                     grade: grade, solve: solve, measureWith: measureWith, realLook: realLook, render: render, final: final, clamp: clamp,
                     median: median, calibrate: calibrate, residual: residual, predicted: predicted, miss: miss, why: why,
                     forModel: toModel, secant: secant};

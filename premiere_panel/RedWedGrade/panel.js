@@ -1,4 +1,4 @@
-/* Red Wed Grade 2.4 (Premiere Pro, CEP). Grades the open sequence where it is:
+/* Red Wed Grade 2.5 (Premiere Pro, CEP). Grades the open sequence where it is:
    1. lists the clips (host.jsx rwClips) and plans stills where each clip is the one you see
       (not covered by a clip above it): 5 per clip (1 in Quick);
    2. puts the clips' Lumetri basics back to neutral (remembered for Undo / Cancel), switches

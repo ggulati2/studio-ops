@@ -1,4 +1,4 @@
-/* Red Wed Grade 2.4: runs inside Premiere Pro (ExtendScript, ES3). The panel (panel.js) grades the
+/* Red Wed Grade 2.5: runs inside Premiere Pro (ExtendScript, ES3). The panel (panel.js) grades the
    open sequence itself: it lists the clips (rwClips), takes stills of the timeline (rwFrame, through
    Premiere's QE scripting: exportFramePNG), and writes real Lumetri Color values per clip
    (rwWrite). Nothing is baked in: every slider can be changed afterwards (round two).
