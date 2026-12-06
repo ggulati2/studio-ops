@@ -216,6 +216,32 @@ function rwInputLut(ids, path) {
   return "OK|" + rwJson({set: set, tried: tried});
 }
 
+/* LUT test (2.5.1): can a script put a LUT on a clip? Lists what Lumetri shows to scripts, then sets
+   the property called `name` ("Input LUT" or "Look") to `value` on this clip and reads it back.
+   The panel checks with a still whether the picture really changed, then puts the old value back. */
+function rwLutTry(id, name, value) {
+  var f = rwFind(id);
+  if (!f) return "ERR|The clip isn't in the sequence any more.";
+  var lum = rwLumetri(f.clip), added = false;
+  if (!lum) {
+    app.enableQE();
+    if (rwAddLumetri(qe.project.getActiveSequence(), f.track, f.clip)) { lum = rwLumetri(f.clip); added = true; }
+  }
+  if (!lum) return "ERR|Couldn't add Lumetri Color to the clip.";
+  var props = lum.properties, list = [], out = {added: added, found: false, was: null, now: null, error: "", type: ""};
+  for (var p = 0; p < props.numItems; p++) {
+    var pr = props[p], v = null;
+    try { v = pr.getValue(); } catch (e) { v = "(can't read)"; }
+    list.push(String(pr.displayName) + " = " + String(v).substr(0, 80) + " (" + typeof v + ")");
+    if (out.found || pr.displayName != name) continue;
+    out.found = true; out.type = typeof v; out.was = String(v);
+    try { pr.setValue(value, true); } catch (e2) { out.error = String(e2); }
+    try { out.now = String(pr.getValue()); } catch (e3) { out.now = "(can't read)"; }
+  }
+  out.props = list;
+  return "OK|" + rwJson(out);
+}
+
 /* switch clips off / back on (titles, graphics and adjustment layers while the stills are taken) */
 function rwDisable(ids, off) {
   var n = 0;

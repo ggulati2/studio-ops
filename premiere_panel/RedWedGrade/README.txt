@@ -1,10 +1,26 @@
-Red Wed Grade 2.5 · Premiere Pro panel (colour round one)
+Red Wed Grade 2.5.6 · Premiere Pro panel (colour round one)
 
 Install (once):
   Windows: double-click install-windows.bat
   Mac:     right-click install-mac.command → Open (macOS asks to confirm the first time)
 Then restart Premiere Pro and open Window → Extensions → Red Wed Grade.
-Needs Premiere Pro 2021 (15.0) or newer. Installing 2.5 replaces any older Red Wed Grade.
+Needs Premiere Pro 2021 (15.0) or newer. Installing 2.5.6 replaces any older Red Wed Grade.
+
+New in 2.5.6 (tested in real Premiere Pro 2026 on a copy of the OBMI trailer):
+  - Natural keeps your film's colour. It no longer cools a warm film: on the trailer every shot stays
+    within a hair of its own warmth, and same-room reverse shots match. Example: before, a golden
+    close-up came out cooler and more magenta; now it looks as shot, a touch brighter.
+  - Natural never changes Saturation (it stays 100) and uses small moves only: Temperature ±12, Tint ±8,
+    Exposure ±0.5, the other light sliders about ±15–25. Before, it warmed with Temperature and then took
+    the colour back out with Saturation; on warm footage that made shots cooler and magenta.
+  - A shot Natural can't match cleanly is left close to as shot rather than graded heavily.
+  - A dark shot keeps its blacks; a scene is brightened at most about 15%.
+  - The panel learns your Premiere's Lumetri again once (about a minute, on the first grade). It now
+    learns the light sliders as one curve for all colours and Temperature / Tint as white balance, so it
+    no longer invents colour shifts on footage with little blue in it.
+  - "Test: can the panel set a LUT?" (under Use a LUT) puts a blue test LUT on one clip by script and
+    checks whether the picture changed, then puts the clip back. In Premiere 2026 the answer is no:
+    scripts can't set Input LUT or Look, so set LUTs in Lumetri yourself.
 
 New in 2.5:
   - Natural keeps each shot's own light curve. It only eases a scene that is clearly too dark or too

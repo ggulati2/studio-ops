@@ -101,7 +101,7 @@
     <p>Load any LUT from your computer (<b>.cube</b>, <b>.3dl</b> or <b>.look</b>): an agency look, a film look, your camera's log LUT. It goes into Lumetri's own list, for every project.</p>
     <label><input type="radio" name="lutKind" value="Creative" checked> <span><b>As a look</b> · Lumetri → Creative → Look. For the agency / film look: put it on an Adjustment Layer over the graded clips.</span></label>
     <label><input type="radio" name="lutKind" value="Technical"> <span><b>As an input LUT</b> · Lumetri → Basic Correction → Input LUT. For log footage (S-Log, V-Log, C-Log…): set it on those clips <i>before</i> grading.</span></label>
-    <div class="row"><button id="lutPick">Load LUT…</button><button class="small" id="openLuts">Open the LUT folder</button></div>
+    <div class="row"><button id="lutPick">Load LUT…</button><button class="small" id="openLuts">Open the LUT folder</button><button class="small" id="lutTest" title="Puts a blue test LUT on one clip by script, checks a still, then puts the clip back">Test: can the panel set a LUT?</button></div>
     <input type="file" id="lutFile" accept=".cube,.3dl,.look" multiple hidden>
     <p id="lutStatus" class="muted"></p>
     <div class="luts" id="luts"></div>

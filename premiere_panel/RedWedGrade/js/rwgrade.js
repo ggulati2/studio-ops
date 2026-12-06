@@ -69,11 +69,34 @@
   var LEARN = [["exposure", 1], ["exposure", -1], ["contrast", 50], ["contrast", -50], ["highlights", 50], ["highlights", -50],
                ["shadows", 50], ["shadows", -50], ["whites", 50], ["whites", -50], ["blacks", 50], ["blacks", -50],
                ["temperature", 40], ["temperature", -40], ["tint", 40], ["tint", -40], ["saturation", 150]];
-  function learnCurve(img0, img1) {      // per channel: mean output for each input level (as a change), gaps filled, smoothed
+  /* pooled (2.5.3, the tone sliders): one curve from all three channels, used for each of them. Read per
+     channel, a level that is rare in one channel (little blue in warm footage) was filled in by guessing,
+     so Exposure or Shadows were "learnt" as also shifting the colour; the solver then fought that with
+     Temperature / Tint, and real Lumetri came out bluer and more magenta. Temperature / Tint stay per channel. */
+  /* gain (2.5.3, Temperature / Tint): white balance is a multiplier per channel, so it is learnt as one gain
+     per channel fitted over all the pixels (no level-by-level guessing where warm footage has little blue),
+     then written as a curve so the rest of the model is unchanged. */
+  function learnGain(img0, img1) {
     var a = img0.data, b = img1.data, out = [];
     for (var c = 0; c < 3; c++) {
+      var num = 0, den = 0;
+      for (var i = 0; i < a.length; i += 4) { var x = a[i + c], y = b[i + c]; if (x > 8 && x < 240 && y < 250) { num += x * y; den += x * x; } }
+      var k = den ? num / den : 1, d = [];
+      for (var l = 0; l < 256; l++) d.push(Math.round((Math.min(255, l * k) - l) / 255 * 10000) / 10000);
+      out.push(d);
+    }
+    return out;
+  }
+  function learnCurve(img0, img1, pooled) {   // mean output for each input level (as a change), gaps filled, smoothed
+    if (pooled === "gain") return learnGain(img0, img1);
+    var a = img0.data, b = img1.data, out = [];
+    for (var c = 0; c < 3; c++) {
+      if (pooled && c > 0) { out.push(out[0].slice()); continue; }
       var sum = new Float64Array(256), n = new Float64Array(256), d = new Float32Array(256), i;
-      for (i = 0; i < a.length; i += 4) { sum[a[i + c]] += b[i + c]; n[a[i + c]]++; }
+      for (i = 0; i < a.length; i += 4) {
+        if (pooled) { for (var cc = 0; cc < 3; cc++) { sum[a[i + cc]] += b[i + cc]; n[a[i + cc]]++; } }
+        else { sum[a[i + c]] += b[i + c]; n[a[i + c]]++; }
+      }
       var known = [];
       for (i = 0; i < 256; i++) if (n[i] >= 2) { d[i] = (sum[i] / n[i] - i) / 255; known.push(i); }
       if (!known.length) { out.push(Array.prototype.slice.call(d)); continue; }
@@ -104,7 +127,7 @@
     shots.forEach(function (x) {
       if (x[0] === "saturation") { cal.sat = learnSat(base, x[2], x[1]); return; }
       var sl = cal.sliders[x[0]] || (cal.sliders[x[0]] = {});
-      sl[x[1] > 0 ? "pos" : "neg"] = {v: Math.abs(x[1]), d: learnCurve(base, x[2])};
+      sl[x[1] > 0 ? "pos" : "neg"] = {v: Math.abs(x[1]), d: learnCurve(base, x[2], x[0] === "temperature" || x[0] === "tint" ? "gain" : true)};
     });
     cal.ok = learnOk(cal);
     return cal;
@@ -309,7 +332,7 @@
   /* how far each look may move a clip: Natural is a light touch, a reference clip may need more.
      [low, high] per slider, saturation, temperature / tint (±), and the pull towards 0 (lam) */
   var RANGES = {
-    natural: {exposure: [-1, 1], contrast: [-25, 30], highlights: [-40, 30], shadows: [-30, 40], whites: [-35, 35], blacks: [-35, 35], sat: [85, 120], temperature: 30, tint: 20, lam: 0.03},
+    natural: {exposure: [-0.5, 0.5], contrast: [-15, 15], highlights: [-25, 20], shadows: [-20, 20], whites: [-20, 20], blacks: [-15, 15], sat: [100, 100], temperature: 12, tint: 8, lam: 0.03},   // 2.5.5: light by construction: Saturation stays 100 (warming with Temperature then taking colour out with Saturation made warm films cooler and magenta), small tone moves
     cinematic: {exposure: [-1.5, 1.5], contrast: [-40, 55], highlights: [-70, 40], shadows: [-40, 60], whites: [-50, 50], blacks: [-60, 50], sat: [60, 125], temperature: 50, tint: 35, lam: 0.02},
     reference: {exposure: [-2.5, 2.5], contrast: [-60, 80], highlights: [-90, 60], shadows: [-60, 90], whites: [-70, 80], blacks: [-90, 70], sat: [45, 155], temperature: 90, tint: 80, lam: 0.012}
   };
@@ -375,7 +398,7 @@
     }
     var lim = [];                        // sliders that ended at their limit: the clip may not reach the look
     T.forEach(function (p) { if (v[p[0]] <= p[2] + (p[3] - p[2]) * 0.01 || v[p[0]] >= p[3] - (p[3] - p[2]) * 0.01) lim.push(LIMIT_NAMES[p[0]]); });
-    if (v.saturation <= SAT[0] + 1 || v.saturation >= SAT[1] - 1) lim.push("saturation");
+    if (SAT[1] - SAT[0] > 2 && (v.saturation <= SAT[0] + 1 || v.saturation >= SAT[1] - 1)) lim.push("saturation");
     if (Math.abs(v.temperature) >= WB.t - 0.5) lim.push("warmth");
     if (Math.abs(v.tint) >= WB.g - 0.5) lim.push("tint");
     sh.limit = lim;
@@ -413,7 +436,7 @@
   var OPTIONS = {
     natural: {name: "Natural", about: "a light touch: your footage's own look, evened out, with casts and skin corrected",
               curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.3, cap: 0.06, satAim: 0.30, satPow: 0.3, satRange: [0.88, 1.12], warm: 0, cast: 0.6, castCap: 0.15,
-              light: {mid: 0.3, pow: 0.3, gain: [0.8, 1.3], satAim: 0.32, satPow: 0.2, sat: [0.92, 1.1], within: 0.25}},
+              light: {mid: 0.3, pow: 0.3, gain: [0.88, 1.15], satAim: 0.32, satPow: 0.2, sat: [0.92, 1.1], within: 0.25, blacks: 0.01}},
     cinematic: {name: "Cinematic", about: "richer contrast, deeper shadows, softer highlights, a little warmer and less saturated",
                 curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.6, cap: 0.12, satAim: 0.22, satPow: 0.5, satRange: [0.75, 1.0], warm: -0.08, cast: 0.8, castCap: 0.3}
   };
@@ -435,8 +458,9 @@
       monotone(ref);
       ref.sat = film.sat * clamp(Math.pow(opt.satAim / Math.max(0.03, film.sat), opt.satPow), opt.satRange[0], opt.satRange[1]);
       // keep the film's warmth; only part-correct a film that is clearly too blue / orange / green / magenta
-      ref.nt = film.nt - clamp((film.nt - clamp(film.nt, -0.66, 0.05)) * 0.5, -0.2, 0.2) + opt.warm;
-      ref.ng = film.ng - clamp((film.ng - clamp(film.ng, -0.09, 0.066)) * 0.5, -0.08, 0.08);
+      var keepTone = opt.light ? 0 : 0.5;    // Natural keeps the film's own warmth and tint (2.5.1: it used to cool warm films)
+      ref.nt = film.nt - clamp((film.nt - clamp(film.nt, -0.66, 0.05)) * keepTone, -0.2, 0.2) + opt.warm;
+      ref.ng = film.ng - clamp((film.ng - clamp(film.ng, -0.09, 0.066)) * keepTone, -0.08, 0.08);
     }
     var castCap = hero ? 0.6 : opt.castCap, cast = hero ? 1 : opt.cast;
     // the scene's colour change: its neutrals towards the look (less in dark scenes; less when little in it is truly grey) …
@@ -481,6 +505,8 @@
         var ex = Math.pow(Math.max(0.02, a.q50) / Math.max(0.02, own.q50), opt.light.within);
         QK.forEach(function (k) { t[k] = own[k] * ex; });
         t.q98 = Math.min(t.q98, Math.max(sh.in.q98, 0.95)); t.q90 = Math.min(t.q90, Math.max(sh.in.q90, 0.9));
+        t.q02 = Math.min(t.q02, sh.in.q02 + opt.light.blacks);      // 2.5.1: a dark, moody shot keeps its blacks
+        t.q10 = Math.min(t.q10, sh.in.q10 + opt.light.blacks * 2);
         monotone(t);
         t.sat = clamp(ownS, sh.in.sat * 0.9, sh.in.sat * 1.12 + 0.005);
       } else {
@@ -594,7 +620,7 @@
     return v;
   }
 
-  global.RWGrade = {VERSION: "2.5", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, learnSummary: learnSummary, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
+  global.RWGrade = {VERSION: "2.5.6", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, learnSummary: learnSummary, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
                     grade: grade, solve: solve, measureWith: measureWith, realLook: realLook, render: render, final: final, clamp: clamp,
                     median: median, calibrate: calibrate, residual: residual, predicted: predicted, miss: miss, why: why,
                     forModel: toModel, secant: secant};

@@ -21,7 +21,7 @@ class PremierePanel(SimpleTestCase):
 
     def test_zip_is_complete(self):
         mod, z = self._build()
-        self.assertEqual(mod.version(), "2.5.0")
+        self.assertEqual(mod.version(), "2.5.6")
         names = z.namelist()
         for f in ("CSXS/manifest.xml", "host.jsx", "index.html", "panel.js", "js/rwgrade.js",
                   "install-windows.bat", "install-mac.command", "README.txt"):
@@ -47,6 +47,8 @@ class PremierePanel(SimpleTestCase):
             self.assertIn(fn, engine)
         host = z.read("RedWedGrade/host.jsx").decode()
         self.assertIn("getMediaPath", host)                                  # same camera file helps find scenes
+        self.assertIn("function rwLutTry(", host)                            # 2.5.1: can a script set a LUT?
+        self.assertIn('id="lutTest"', page)
 
     def test_portal_does_not_serve_it(self):
         src = (Path(settings.BASE_DIR) / "ops" / "views" / "addons.py").read_text()

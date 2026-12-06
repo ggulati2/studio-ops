@@ -167,7 +167,7 @@
   }
 
   /* ---------------- 0. learn how this Premiere's Lumetri really behaves (once) ---------------- */
-  var CAL_KEY = "rw.lumetri.v2";                  // v2: 2.4 checks what it learnt (v1 could keep a bad reading)
+  var CAL_KEY = "rw.lumetri.v4";                  // v4: 2.5.4 tone sliders as one curve for all channels, Temperature / Tint as a gain per channel (v2/v3 could invent colour shifts)
   function loadCal() {
     try { var c = JSON.parse(localStorage.getItem(CAL_KEY) || "null"); E.setCalibration(c); S.cal = c; } catch (e) { S.cal = null; }
     showVer();
@@ -439,7 +439,7 @@
   /* ---------------- 4. check in Premiere ---------------- */
   /* the try to keep: how close it came, plus a cost for heavy values (Natural should stay light), so
      a big grade only wins when it is clearly closer. "As shot" (no grade) is always one of the tries. */
-  var WEIGHT = {natural: 0.15, cinematic: 0.08, reference: 0.03};
+  var WEIGHT = {natural: 0.5, cinematic: 0.08, reference: 0.03};   // 2.5.4: Natural strongly prefers gentle values / as shot over a closer but heavy try
   function best(sh) {
     var w = S.hero ? WEIGHT.reference : (WEIGHT[S.option] || 0.15);
     function cost(t) { return t.miss + w * E.heavy(t.vals); }
@@ -639,6 +639,59 @@
     try { fs.mkdirSync(dir, {recursive: true}); req("child_process").exec((process.platform === "win32" ? "explorer " : "open ") + JSON.stringify(dir)); }
     catch (e) { lutStatus(esc(dir)); }
   });
+
+  /* ---------------- LUT test (2.5.1): can a script set a clip's LUT? ----------------
+     Writes a strongly blue test LUT, puts it on one clip (the selected one, else the first) as
+     Input LUT and as Look by script, takes a still each time and checks the picture really went
+     blue, then puts the clip's old values back. The answer decides whether grades can be per-clip LUTs. */
+  function blueCube() {
+    var t = ["TITLE \"Red Wed Grade test (blue)\"", "LUT_3D_SIZE 2"];
+    for (var b = 0; b < 2; b++) for (var g = 0; g < 2; g++) for (var r = 0; r < 2; r++) t.push((r * 0.4).toFixed(2) + " " + (g * 0.55).toFixed(2) + " " + (0.35 + b * 0.65).toFixed(2));
+    return t.join("\n") + "\n";
+  }
+  function blueness(im) {
+    var c = document.createElement("canvas"); c.width = 64; c.height = 36;
+    var g = c.getContext("2d", {willReadFrequently: true}); g.drawImage(im, 0, 0, 64, 36);
+    var d = g.getImageData(0, 0, 64, 36).data, r = 0, b = 0;
+    for (var i = 0; i < d.length; i += 4) { r += d[i]; b += d[i + 2]; }
+    return Math.log((b + 64) / (r + 64));
+  }
+  async function lutTest() {
+    if (S.busy || !fs) return;
+    lock(true, false);
+    var lines = [], rep = {tool: "Red Wed Grade LUT test", version: E.VERSION, made: new Date().toISOString(), tries: []};
+    try {
+      lutStatus("Testing… (about 10 s)");
+      var info = await refreshSeq(), p = plan(info, false, true);
+      var sh = p.shots.filter(function (s) { return s.sel; })[0] || p.shots[0];
+      if (!sh) throw new Error("No clip to test on: open a sequence with footage.");
+      var name = "Red Wed Grade test (blue).cube", text = blueCube(), paths = {};
+      ["Technical", "Creative"].forEach(function (k) { fs.mkdirSync(lutDir(k), {recursive: true}); paths[k] = pathM.join(lutDir(k), name); fs.writeFileSync(paths[k], text); });
+      var t = sh.times[0], before = await host("rwRead", [sh.id]), b0 = blueness(await still(t, "T0"));
+      rep.clip = sh.name;
+      var tries = [["Input LUT", paths.Technical], ["Look", paths.Creative]];
+      for (var i = 0; i < tries.length; i++) {
+        var r = await host("rwLutTry", sh.id, tries[i][0], tries[i][1]);
+        await wait(400);
+        var b1 = blueness(await still(t, "T" + (i + 1))), moved = b1 - b0 > 0.15;
+        rep.tries.push({property: tries[i][0], found: r.found, type: r.type, was: r.was, now: r.now, error: r.error, blueBefore: Math.round(b0 * 1000) / 1000, blueAfter: Math.round(b1 * 1000) / 1000, pictureChanged: moved});
+        if (!rep.props) rep.props = r.props;
+        lines.push("<b>" + esc(tries[i][0]) + "</b>: " + (!r.found ? "Premiere doesn't show it to scripts." :
+          (moved ? '<span class="ok">YES: the picture changed</span>' : (r.now !== r.was ? "the value changed (" + esc(String(r.now).slice(0, 60)) + ") but the picture didn't" : "no: Premiere ignored it" + (r.error ? " (" + esc(r.error) + ")" : "")))));
+        if (r.found && r.now !== r.was) await host("rwLutTry", sh.id, tries[i][0], r.type === "number" ? Number(r.was) : r.was);   // put it back
+      }
+      if (before && before[sh.id]) await host("rwWrite", [{id: sh.id, v: before[sh.id]}]);
+      var dir = pathM.join(os.homedir(), "Desktop"); if (!fs.existsSync(dir)) dir = os.homedir();
+      var file = pathM.join(dir, "RedWedGrade LUT test " + new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-") + ".json");
+      try { fs.writeFileSync(file, JSON.stringify(rep, null, 1)); } catch (e) { file = ""; }
+      lutStatus("LUT test on <b>" + esc(sh.name) + "</b>:<br>" + lines.join("<br>") + (file ? "<br>Details: " + esc(file) : ""), "ok");
+    } catch (e) { lutStatus("LUT test: " + esc(e.message), "err"); }
+    finally {
+      ["Technical", "Creative"].forEach(function (k) { try { fs.unlinkSync(pathM.join(lutDir(k), "Red Wed Grade test (blue).cube")); } catch (e2) { /* not there */ } });
+      cleanTmp(); lock(false); listLuts();
+    }
+  }
+  $("lutTest").addEventListener("click", lutTest);
 
   /* ---------------- start ---------------- */
   (function start() {
