@@ -1,0 +1,429 @@
+/* Red Wed Grade 2.2 · the matching engine of the Premiere panel (Premiere only; the colour page
+   on the web keeps its own older copy).
+
+   A clip is read from a "probe": five small stills of it stacked (ImageData). prepare() reads it:
+   where to look (weights: the middle counts more, black bars and flash / fade stills not at all),
+   the light as a curve (seven brightness levels from deep shadow to brightest highlight), colour
+   (linear log ratios on midtones, on things that should be grey, and on skin), saturation.
+   grade() finds the scenes, gives every clip a target (a look option, or a reference clip, with a
+   little of each scene's own mood) and solve() works out the clip's Lumetri Basic Correction
+   values together until the model of Lumetri (render) lands on it. In Premiere the panel then
+   measures what real Lumetri made of it: calibrate() (how strongly Lumetri acts, all clips),
+   residual() (what each clip did differently), secant() (a clip seen twice: its own response).
+   Plain ES5, no DOM except ImageData. */
+(function (global) {
+  "use strict";
+  var KEYS = ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation"];
+  function identity() { return {temperature: 0, tint: 0, exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, saturation: 100}; }
+  function clamp(x, a, b) { return Math.max(a, Math.min(b, x)); }
+  function median(a) { var s = a.slice().sort(function (x, y) { return x - y; }); return s.length ? s[Math.floor(s.length / 2)] : 0; }
+
+  /* ---------------- LUTs (for the moodboard preview) ---------------- */
+  function parseCube(text) {
+    var size = 0, min = [0, 0, 0], max = [1, 1, 1], vals = [];
+    text.split(/\r?\n/).forEach(function (ln) {
+      ln = ln.trim(); if (!ln || ln[0] === "#") return;
+      var m;
+      if ((m = /^LUT_3D_SIZE\s+(\d+)/i.exec(ln))) size = +m[1];
+      else if ((m = /^DOMAIN_MIN\s+(\S+)\s+(\S+)\s+(\S+)/i.exec(ln))) min = [+m[1], +m[2], +m[3]];
+      else if ((m = /^DOMAIN_MAX\s+(\S+)\s+(\S+)\s+(\S+)/i.exec(ln))) max = [+m[1], +m[2], +m[3]];
+      else if (/^-?[\d.]/.test(ln)) { var p = ln.split(/\s+/); if (p.length >= 3) vals.push(+p[0], +p[1], +p[2]); }
+    });
+    if (!size || vals.length < size * size * size * 3) throw new Error("That isn't a 3D .cube LUT.");
+    return {size: size, min: min, max: max, data: Float32Array.from(vals.slice(0, size * size * size * 3))};
+  }
+  function lutAt(L, r, g, b) {          // trilinear, red varies fastest
+    var n = L.size - 1, d = L.data;
+    var x = Math.min(n, Math.max(0, (r - L.min[0]) / (L.max[0] - L.min[0]) * n)),
+        y = Math.min(n, Math.max(0, (g - L.min[1]) / (L.max[1] - L.min[1]) * n)),
+        z = Math.min(n, Math.max(0, (b - L.min[2]) / (L.max[2] - L.min[2]) * n));
+    var x0 = Math.floor(x), y0 = Math.floor(y), z0 = Math.floor(z), x1 = Math.min(n, x0 + 1), y1 = Math.min(n, y0 + 1), z1 = Math.min(n, z0 + 1);
+    var fx = x - x0, fy = y - y0, fz = z - z0, S = L.size, out = [0, 0, 0];
+    function at(i, j, k, c) { return d[((k * S + j) * S + i) * 3 + c]; }
+    for (var c = 0; c < 3; c++) {
+      var c00 = at(x0, y0, z0, c) * (1 - fx) + at(x1, y0, z0, c) * fx, c10 = at(x0, y1, z0, c) * (1 - fx) + at(x1, y1, z0, c) * fx;
+      var c01 = at(x0, y0, z1, c) * (1 - fx) + at(x1, y0, z1, c) * fx, c11 = at(x0, y1, z1, c) * (1 - fx) + at(x1, y1, z1, c) * fx;
+      out[c] = (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz;
+    }
+    return out;
+  }
+
+  /* ---------------- the model of Lumetri Basic Correction ---------------- */
+  var LIN = new Float32Array(256); for (var i0 = 0; i0 < 256; i0++) LIN[i0] = Math.pow(i0 / 255, 2.2);
+  var GAM = new Float32Array(4097); for (var i1 = 0; i1 <= 4096; i1++) GAM[i1] = Math.pow(i1 / 4096, 1 / 2.2);
+  function gam(x) { return x >= 1 ? 1 : GAM[(x * 4096) | 0]; }
+  function sm(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function tone(x, v) {
+    x = (x - 0.5) * (1 + v.contrast / 100 * 0.6) + 0.5;
+    x += v.highlights / 100 * 0.22 * sm(0.45, 1, x);
+    x += v.shadows / 100 * 0.22 * (1 - sm(0, 0.55, x));
+    x += v.whites / 100 * 0.12 * sm(0.7, 1, x);
+    x += v.blacks / 100 * 0.12 * (1 - sm(0, 0.3, x));
+    return x;
+  }
+  function render(src, v, out, L, mix) {
+    var d = src.data, o = out.data, N = d.length / 4, ek = Math.pow(2, v.exposure), wt = v.temperature * 0.0035, wm = v.tint * 0.003;
+    var gr = ek * (1 + wt), gg = ek * (1 - wm), gb = ek * (1 - wt), sat = v.saturation / 100;
+    mix = mix == null ? 1 : mix;
+    for (var i = 0; i < N; i++) {
+      var r = tone(gam(LIN[d[i * 4]] * gr), v), g = tone(gam(LIN[d[i * 4 + 1]] * gg), v), b = tone(gam(LIN[d[i * 4 + 2]] * gb), v);
+      var Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = clamp(Y + (r - Y) * sat, 0, 1); g = clamp(Y + (g - Y) * sat, 0, 1); b = clamp(Y + (b - Y) * sat, 0, 1);
+      if (L && mix > 0) { var q = lutAt(L, r, g, b); r = r + (q[0] - r) * mix; g = g + (q[1] - g) * mix; b = b + (q[2] - b) * mix; }
+      o[i * 4] = r * 255; o[i * 4 + 1] = g * 255; o[i * 4 + 2] = b * 255; o[i * 4 + 3] = 255;
+    }
+    return out;
+  }
+  function colourShift(v) {              // what these temperature / tint values do to the log ratios (as render() applies them)
+    var wt = v.temperature * 0.0035, wm = v.tint * 0.003;
+    return {t: Math.log((1 - wt) / (1 + wt)), g: Math.log((1 - wm) / Math.sqrt((1 - wt) * (1 + wt)))};
+  }
+  var WB = {t: 100, g: 100};
+  function wbFor(dt, dg) {               // the temperature / tint values that shift the log ratios by dt, dg
+    var wt = clamp((1 - Math.exp(dt)) / (1 + Math.exp(dt)), -WB.t * 0.0035, WB.t * 0.0035);
+    var wm = clamp(1 - Math.exp(dg) * Math.sqrt(1 - wt * wt), -WB.g * 0.003, WB.g * 0.003);
+    return {temperature: wt / 0.0035, tint: wm / 0.003};
+  }
+
+  /* ---------------- seeing a clip ---------------- */
+  var QS = [0.02, 0.10, 0.25, 0.50, 0.75, 0.90, 0.98], QK = ["q02", "q10", "q25", "q50", "q75", "q90", "q98"];
+  var MKEYS = QK.concat(["sat", "t", "g"]);
+  function luma(d, p) { return 0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2]; }
+  /* where to look: 0 for black bars (letterbox / pillarbox) and for stills on a flash or a fade,
+     otherwise more in the middle of the frame (where the subject usually is) than at the edges */
+  function weights(img, w, h, k) {
+    var d = img.data, W = new Float32Array(w * h * k), fm = [], f, x, y;
+    for (f = 0; f < k; f++) { var s = 0; for (var p = f * w * h; p < (f + 1) * w * h; p++) s += luma(d, p * 4); fm.push(s / (w * h) / 255); }
+    var mm = median(fm), okF = fm.map(function (m) { return k < 3 || Math.abs(m - mm) < 0.15; });
+    function rowDark(yy) { for (var ff = 0; ff < k; ff++) for (var xx = 0; xx < w; xx++) if (luma(d, ((ff * h + yy) * w + xx) * 4) > 10) return false; return true; }
+    function colDark(xx) { for (var ff = 0; ff < k; ff++) for (var yy = 0; yy < h; yy++) if (luma(d, ((ff * h + yy) * w + xx) * 4) > 10) return false; return true; }
+    var top = 0, bot = 0, lef = 0, rig = 0;
+    while (top < h * 0.2 && rowDark(top)) top++;
+    while (bot < h * 0.2 && rowDark(h - 1 - bot)) bot++;
+    while (lef < w * 0.2 && colDark(lef)) lef++;
+    while (rig < w * 0.2 && colDark(w - 1 - rig)) rig++;
+    if (top + bot > h * 0.35 && mm < 0.05) top = bot = 0;           // a black frame, not bars
+    var iw = w - lef - rig, ih = h - top - bot, any = 0;
+    for (f = 0; f < k; f++) for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var i = (f * h + y) * w + x;
+      if (!okF[f] || y < top || y >= h - bot || x < lef || x >= w - rig) continue;
+      var dx = ((x - lef) / iw - 0.5) * 2, dy = ((y - top) / ih - 0.5) * 2;
+      W[i] = 1 - 0.5 * Math.min(1, (dx * dx + dy * dy) / 2); any++;
+    }
+    if (!any) for (var j = 0; j < W.length; j++) W[j] = 1;
+    return {W: W, bars: top + bot + lef + rig > 0, dropped: okF.filter(function (o) { return !o; }).length};
+  }
+  function masks(img, W) {               // midtones; things that turn grey once the overall cast is out; skin
+    var d = img.data, N = d.length / 4, aR = 0, aG = 0, aB = 0, am = 0, i, tot = 0;
+    for (i = 0; i < N; i++) { if (!W[i]) continue; tot++; var Y = luma(d, i * 4); if (Y > 38 && Y < 230) { aR += d[i * 4]; aG += d[i * 4 + 1]; aB += d[i * 4 + 2]; am++; } }
+    var mm = (aR + aG + aB) / 3 / Math.max(1, am), gR = mm / (aR / Math.max(1, am) || 1), gG = mm / (aG / Math.max(1, am) || 1), gB = mm / (aB / Math.max(1, am) || 1);
+    var grey = [], mid = [], skin = [];
+    for (i = 0; i < N; i++) {
+      if (!W[i]) continue;
+      var r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], Y2 = luma(d, i * 4);
+      if (Y2 <= 12 || Y2 >= 243) continue;
+      mid.push(i);
+      var cb = 128 - 0.1482 * r - 0.291 * g + 0.4392 * b, cr = 128 + 0.4392 * r - 0.3678 * g - 0.0714 * b;
+      if (Y2 > 50 && Y2 < 235 && cb > 77 && cb < 127 && cr > 133 && cr < 173) skin.push(i);
+      if (Y2 <= 38 || Y2 >= 230) continue;
+      var c1 = r * gR, c2 = g * gG, c3 = b * gB;
+      if (Math.max(c1, c2, c3) - Math.min(c1, c2, c3) < 20) grey.push(i);
+    }
+    tot = Math.max(1, tot);
+    return {mid: mid.length > tot * 0.05 ? mid : null, grey: grey.length > tot * 0.03 ? grey : null, skin: skin.length > tot * 0.03 ? skin : null};
+  }
+  function colour(img, list) {
+    if (!list) return null;
+    var d = img.data, R = 0, G = 0, B = 0;
+    for (var j = 0; j < list.length; j++) { var q = list[j] * 4; R += LIN[d[q]]; G += LIN[d[q + 1]]; B += LIN[d[q + 2]]; }
+    R = R || 1e-6; G = G || 1e-6; B = B || 1e-6;
+    return {t: Math.log(B / R), g: Math.log(G / Math.sqrt(R * B))};
+  }
+  function look(img, W) {                // the light as a curve (7 levels) and saturation, weighted
+    var d = img.data, N = d.length / 4, hist = new Float64Array(256), tot = 0, sat = 0, sw = 0;
+    for (var i = 0; i < N; i++) {
+      var w = W[i]; if (!w) continue;
+      var r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+      hist[Math.min(255, luma(d, i * 4) | 0)] += w; tot += w;
+      if (mx > 5) sat += (mx - mn) / mx * w; sw += w;
+    }
+    var out = {sat: sat / Math.max(1e-6, sw)}, acc = 0, k = 0;
+    QS.forEach(function (p, qi) {
+      var t = tot * p;
+      while (k < 255 && acc + hist[k] < t) { acc += hist[k]; k++; }
+      out[QK[qi]] = (k + (t - acc) / Math.max(1e-6, hist[k])) / 255;
+    });
+    return out;
+  }
+  function measureImg(view, img) {
+    var m = look(img, view.W), mc = colour(img, view.masks.mid) || {t: 0, g: 0}, gc = colour(img, view.masks.grey || view.masks.mid) || mc, sk = colour(img, view.masks.skin);
+    m.t = mc.t; m.g = mc.g; m.nt = gc.t; m.ng = gc.g;
+    if (sk) { m.st = sk.t; m.sg = sk.g; }
+    return m;
+  }
+  function signature(img, w, h, k) {     // layout of light, blind to exposure and white balance (to find the scenes)
+    var d = img.data, out = [], bw = w / 8, bh = h / 4;
+    for (var f = 0; f < k; f++) for (var by = 0; by < 4; by++) for (var bx = 0; bx < 8; bx++) {
+      var Y = 0, n = 0;
+      for (var y = Math.floor(f * h + by * bh); y < Math.floor(f * h + (by + 1) * bh); y += 2) for (var x = Math.floor(bx * bw); x < Math.floor((bx + 1) * bw); x += 2) { Y += luma(d, (y * w + x) * 4); n++; }
+      out.push(Math.log(1 + Y / n));
+    }
+    var m = out.reduce(function (t, x) { return t + x; }, 0) / out.length, sd = Math.sqrt(out.reduce(function (t, x) { return t + (x - m) * (x - m); }, 0) / out.length) || 1;
+    return out.map(function (x) { return (x - m) / sd; });
+  }
+  function corr(a, b) { var s = 0, n = Math.min(a.length, b.length); for (var i = 0; i < n; i++) s += a[i] * b[i]; return s / n; }
+  function shrink(img, w, h) {           // every other pixel: the solver works on a quarter of the probe
+    var w2 = w >> 1, h2 = h >> 1, o = new ImageData(w2, h2), d = img.data, od = o.data;
+    for (var y = 0; y < h2; y++) for (var x = 0; x < w2; x++) { var p = ((y * 2) * w + x * 2) * 4, q = (y * w2 + x) * 4; od[q] = d[p]; od[q + 1] = d[p + 1]; od[q + 2] = d[p + 2]; od[q + 3] = 255; }
+    return o;
+  }
+  /* read a clip's probe (k stills of w × h stacked) */
+  function prepare(sh, w, h, k) {
+    var wf = weights(sh.probe, w, h, k);
+    sh.k = k; sh.full = {W: wf.W, masks: masks(sh.probe, wf.W)};
+    var sp = shrink(sh.probe, w, h * k), ws = weights(sp, w >> 1, h >> 1, k);    // h is even, so each still stays whole
+    sh.small = {img: sp, W: ws.W, masks: masks(sp, ws.W)};
+    sh.sig = signature(sh.probe, w, h, k);
+    sh.in = measureImg(sh.small, sp);
+    sh.bars = wf.bars; sh.dropped = wf.dropped;
+    // log footage (S-Log, V-Log, C-Log … with no Input LUT): very flat, grey shadows, little colour
+    sh.logLike = sh.in.q98 - sh.in.q02 < 0.55 && sh.in.q02 > 0.06 && sh.in.sat < 0.16;
+    return sh;
+  }
+
+  var OUT = {};
+  function measureWith(sh, v) {
+    var s = sh.small.img, key = s.width + "x" + s.height, o = OUT[key] || (OUT[key] = new ImageData(s.width, s.height));
+    render(s, v, o);
+    return measureImg(sh.small, o);
+  }
+  function realLook(sh, img) { return measureImg(sh.full, img); }
+
+  /* ---------------- solving one clip ---------------- */
+  // tone sliders solved together: [key, step, low, high, scale (how big a move is "a lot")]
+  var TONE = [["exposure", 0.1, -3, 3, 1], ["contrast", 5, -70, 100, 50], ["highlights", 5, -100, 70, 60],
+              ["shadows", 5, -70, 100, 60], ["whites", 5, -80, 100, 60], ["blacks", 5, -100, 80, 60]];
+  var SAT = [35, 165], QW = [0.6, 0.9, 1, 1.3, 1, 0.9, 0.6], LAM = 0.012, LIMIT_NAMES = {exposure: "exposure", contrast: "contrast", highlights: "highlights", shadows: "shadows", whites: "whites", blacks: "blacks", saturation: "saturation", temperature: "warmth", tint: "tint"};
+  function linSolve(A, b) {              // small dense system, partial pivoting
+    var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); });
+    for (var c = 0; c < n; c++) {
+      var p = c; for (var r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      var t = M[c]; M[c] = M[p]; M[p] = t;
+      if (Math.abs(M[c][c]) < 1e-12) continue;
+      for (var r2 = 0; r2 < n; r2++) { if (r2 === c) continue; var f = M[r2][c] / M[c][c]; for (var k = c; k <= n; k++) M[r2][k] -= f * M[c][k]; }
+    }
+    return M.map(function (r, i) { return Math.abs(r[i]) < 1e-12 ? 0 : r[n] / r[i]; });
+  }
+  function solve(sh, tgt) {
+    var wb = wbFor(tgt.t - sh.in.t, tgt.g - sh.in.g), v = identity();
+    v.temperature = wb.temperature; v.tint = wb.tint;
+    for (var it = 0; it < 6; it++) {
+      // the light: all tone sliders at once (Levenberg–Marquardt, a little pull towards 0 so no slider goes wild)
+      var f0 = measureWith(sh, v), r0 = QK.map(function (k, i) { return (tgt[k] - f0[k]) * QW[i]; }), J = [];
+      TONE.forEach(function (p) {
+        var x0 = v[p[0]], hh = x0 + p[1] > p[3] ? -p[1] : p[1];
+        v[p[0]] = x0 + hh; var f1 = measureWith(sh, v); v[p[0]] = x0;
+        J.push(QK.map(function (k, i) { return (f1[k] - f0[k]) / hh * QW[i]; }));
+      });
+      var n = TONE.length, A = [], b = [];
+      for (var a = 0; a < n; a++) {
+        A.push([]);
+        var reg = Math.pow(LAM / TONE[a][4], 2), s = 0;
+        for (var c = 0; c < n; c++) { var t = 0; for (var q = 0; q < QK.length; q++) t += J[a][q] * J[c][q]; A[a].push(t); }
+        A[a][a] = A[a][a] * 1.15 + reg + 1e-9;
+        for (var q2 = 0; q2 < QK.length; q2++) s += J[a][q2] * r0[q2];
+        b.push(s - reg * v[TONE[a][0]]);
+      }
+      var dx = linSolve(A, b);
+      TONE.forEach(function (p, j) { v[p[0]] = clamp(v[p[0]] + clamp(dx[j], -(p[3] - p[2]) / 4, (p[3] - p[2]) / 4), p[2], p[3]); });
+      // saturation
+      var s0 = measureWith(sh, v).sat; v.saturation += 8; var s1 = measureWith(sh, v).sat; v.saturation -= 8;
+      var sl = (s1 - s0) / 8;
+      if (Math.abs(sl) > 1e-6) v.saturation = clamp(v.saturation + clamp((tgt.sat - s0) / sl, -40, 40) * 0.9, SAT[0], SAT[1]);
+      // colour, as it comes out (contrast and saturation move it a little too)
+      var out = measureWith(sh, v), cs = colourShift(v), w2 = wbFor(cs.t + (tgt.t - out.t), cs.g + (tgt.g - out.g));
+      v.temperature = w2.temperature; v.tint = w2.tint;
+    }
+    var lim = [];                        // sliders that ended at their limit: the clip may not reach the look
+    TONE.forEach(function (p) { if (v[p[0]] <= p[2] + (p[3] - p[2]) * 0.01 || v[p[0]] >= p[3] - (p[3] - p[2]) * 0.01) lim.push(LIMIT_NAMES[p[0]]); });
+    if (v.saturation <= SAT[0] + 1 || v.saturation >= SAT[1] - 1) lim.push("saturation");
+    if (Math.abs(v.temperature) >= WB.t - 0.5) lim.push("warmth");
+    if (Math.abs(v.tint) >= WB.g - 0.5) lim.push("tint");
+    sh.limit = lim;
+    return v;
+  }
+
+  /* ---------------- scenes and targets ---------------- */
+  function spread(m) { return m.q90 - m.q10; }
+  function scenes(shots) {               // shots of the same moment: same layout (any exposure or colour), or same light and colour; same camera file helps
+    var groups = [];
+    shots.forEach(function (sh) {
+      var best = null, bs = 0;
+      groups.forEach(function (gp) {
+        var c = gp.list.reduce(function (t, o) { return t + corr(o.sig, sh.sig); }, 0) / gp.list.length, o = gp.list[0].in, x = sh.in;
+        var same = sh.src && gp.list.some(function (o2) { return o2.src === sh.src; });
+        var near = Math.abs(o.q50 - x.q50) < 0.05 && Math.abs(o.nt - x.nt) < 0.11 && Math.abs(o.ng - x.ng) < 0.066 && Math.abs(o.sat - x.sat) < 0.05 && Math.abs(spread(o) - spread(x)) < 0.07;
+        var score = c > (same ? 0.6 : 0.82) ? c : near ? 0.81 : 0;
+        if (score > bs) { bs = score; best = gp; }
+      });
+      if (best) best.list.push(sh); else groups.push({list: [sh]});
+    });
+    groups.forEach(function (gp, i) {
+      gp.list.forEach(function (sh) { sh.group = i; });
+      gp.in = {}; MKEYS.concat(["nt", "ng"]).forEach(function (k) { gp.in[k] = median(gp.list.map(function (sh) { return sh.in[k]; })); });
+      var sk = gp.list.filter(function (sh) { return sh.in.st != null; });
+      gp.skin = sk.length * 2 >= gp.list.length ? {t: median(sk.map(function (sh) { return sh.in.st; })), g: median(sk.map(function (sh) { return sh.in.sg; }))} : null;
+    });
+    return groups;
+  }
+  /* the looks offered on the moodboard: a brightness curve to aim at (how much of it vs the film's
+     own), saturation, and warmth (t: blue:red, lower = warmer) */
+  var OPTIONS = {
+    natural: {name: "Natural", about: "clean and true to life: balanced light, neutral colour, natural skin",
+              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.6, sat: 0.30, satPull: 0.5, warm: 0},
+    cinematic: {name: "Cinematic", about: "richer contrast, deeper shadows, softer highlights, a little warmer and less saturated",
+                curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.8, sat: 0.22, satPull: 0.7, warm: -0.11}
+  };
+  function monotone(o) { for (var i = 1; i < QK.length; i++) o[QK[i]] = Math.max(o[QK[i]], o[QK[i - 1]] + 0.008); for (var j = 0; j < QK.length; j++) o[QK[j]] = clamp(o[QK[j]], 0, 0.995); return o; }
+  function aim(shots, groups, opts) {    // each clip's target
+    var hero = opts.hero, mood = (opts.mood == null ? 10 : opts.mood) / 100, opt = OPTIONS[opts.option] || OPTIONS.natural;
+    var film = {}, ref, from, hs = hero && groups[hero.group];
+    MKEYS.concat(["nt", "ng"]).forEach(function (k) { film[k] = median(shots.map(function (sh) { return sh.in[k]; })); });
+    if (hero) { ref = opts.heroReal || measureWith(hero, hero.base); from = hs.in; }
+    else {
+      from = film; ref = {};
+      QK.forEach(function (k, i) { ref[k] = film[k] * (1 - opt.pull) + opt.curve[i] * opt.pull; });
+      monotone(ref);
+      ref.sat = clamp(opt.sat * opt.satPull + film.sat * (1 - opt.satPull), 0.12, 0.45);
+      ref.nt = film.nt - (film.nt - clamp(film.nt, -0.66, 0.05)) * 0.5 + opt.warm;   // keep the film's warmth; only half-correct a film that is clearly too blue / orange
+      ref.ng = film.ng - (film.ng - clamp(film.ng, -0.09, 0.066)) * 0.5;
+    }
+    // colour per scene: how far its neutrals should move (all, or part in dark scenes; less when little in it is truly grey) …
+    groups.forEach(function (gp) {
+      var sc = gp.in, tr = clamp(sc.q50 / 0.25, 0.35, 1), sure = gp.list.filter(function (sh) { return sh.full.masks.grey; }).length / gp.list.length * 0.3 + 0.7;
+      gp.dt = ((ref.nt + (sc.nt - from.nt) * mood) - sc.nt) * tr * sure;
+      gp.dg = ((ref.ng + (sc.ng - from.ng) * mood) - sc.ng) * tr * sure;
+    });
+    // … and skin: faces should come out the same colour in every scene (half the say, where there are faces)
+    var heroSkin = hero && opts.heroReal && opts.heroReal.st != null ? {t: opts.heroReal.st, g: opts.heroReal.sg} : null;
+    var land = groups.filter(function (gp) { return gp.skin; }).map(function (gp) { return {t: gp.skin.t + gp.dt, g: gp.skin.g + gp.dg}; });
+    var skinAim = heroSkin || (land.length ? {t: median(land.map(function (x) { return x.t; })), g: median(land.map(function (x) { return x.g; }))} : null);
+    groups.forEach(function (gp) {
+      var sc = gp.in, dt = gp.dt, dg = gp.dg;
+      if (skinAim && gp.skin) { dt = dt * 0.5 + (skinAim.t - gp.skin.t) * 0.5; dg = dg * 0.5 + (skinAim.g - gp.skin.g) * 0.5; }
+      if (hero && gp === hs) gp.aim = {t: ref.t, g: ref.g};
+      else gp.aim = {t: sc.t + clamp(dt, -0.6, 0.6), g: sc.g + clamp(dg, -0.2, 0.2)};
+      var rel = Math.pow(Math.max(0.02, sc.q50) / Math.max(0.02, from.q50), mood * 0.6);
+      QK.forEach(function (k) { gp.aim[k] = ref[k] * rel; });
+      monotone(gp.aim);
+      gp.aim.sat = clamp(ref.sat * Math.pow(Math.max(0.03, sc.sat) / Math.max(0.03, from.sat), mood * 0.6), 0.1, 0.5);
+    });
+    shots.forEach(function (sh) {
+      var a = groups[sh.group].aim, tr = clamp(sh.in.q50 / 0.2, 0.4, 1), t = {};       // a very dark clip: its colour reading is shaky
+      QK.forEach(function (k) { t[k] = a[k]; });
+      t.sat = a.sat; t.t = sh.in.t + (a.t - sh.in.t) * tr; t.g = sh.in.g + (a.g - sh.in.g) * tr;
+      sh.target = t;
+    });
+  }
+
+  /* ---------------- Premiere's answer ---------------- */
+  var TOL = {q02: 0.02, q10: 0.015, q25: 0.012, q50: 0.012, q75: 0.012, q90: 0.015, q98: 0.02, sat: 0.015, t: 0.035, g: 0.025};
+  var EPS = {q02: 0.006, q10: 0.006, q25: 0.006, q50: 0.006, q75: 0.006, q90: 0.006, q98: 0.006, sat: 0.006, t: 0.02, g: 0.012};
+  function miss(a, goal) { var e = 0; MKEYS.forEach(function (k) { var d = (a[k] - goal[k]) / TOL[k]; e += d * d; }); return Math.sqrt(e / MKEYS.length); }
+  function why(a, goal) {                // what's still off, in words
+    function d(k) { return (a[k] - goal[k]) / TOL[k]; }
+    var parts = {brightness: Math.abs(d("q50")), contrast: Math.sqrt((d("q02") * d("q02") + d("q10") * d("q10") + d("q90") * d("q90") + d("q98") * d("q98")) / 4),
+                 colour: Math.sqrt((d("t") * d("t") + d("g") * d("g")) / 2), saturation: Math.abs(d("sat"))};
+    var k = Object.keys(parts).sort(function (x, y) { return parts[y] - parts[x]; })[0], dir = "";
+    if (k === "brightness") dir = d("q50") > 0 ? "too bright" : "too dark";
+    else if (k === "contrast") dir = (a.q90 - a.q10) > (goal.q90 - goal.q10) ? "too contrasty" : "too flat";
+    else if (k === "colour") dir = Math.abs(d("t")) > Math.abs(d("g")) ? (d("t") > 0 ? "too blue" : "too warm") : (d("g") > 0 ? "too green" : "too magenta");
+    else dir = d("sat") > 0 ? "too saturated" : "too washed out";
+    return dir;
+  }
+  function predictedWith(sh, v, gain) {  // the model's change, times how strongly real Lumetri acts, plus what this clip did differently last time
+    var m = measureWith(sh, v);
+    if (gain) MKEYS.forEach(function (k) { if (gain[k]) m[k] = sh.in[k] + (m[k] - sh.in[k]) * gain[k]; });
+    if (sh.err) MKEYS.forEach(function (k) { m[k] += sh.err[k] || 0; });
+    return m;
+  }
+  function predicted(sh, gain) { return predictedWith(sh, sh.base, gain); }
+  /* how strongly real Lumetri acts compared with the model, per measure, over all clips at once */
+  function calibrate(shots, outs, vals) {
+    var acc = {}, gain = {};
+    MKEYS.forEach(function (k) { acc[k] = [0, 0]; });
+    shots.forEach(function (sh, i) {
+      sh.err = null;
+      if (!outs[i]) return;
+      var real = realLook(sh, outs[i]), model = measureWith(sh, vals(sh));
+      MKEYS.forEach(function (k) {
+        var md = model[k] - sh.in[k], rd = real[k] - sh.in[k];
+        if (Math.abs(md) > EPS[k] * 1.5) { acc[k][0] += rd * md; acc[k][1] += md * md; }
+      });
+    });
+    MKEYS.forEach(function (k) { gain[k] = acc[k][1] > 0 ? clamp(acc[k][0] / acc[k][1], 0.4, 2.5) : 1; });
+    return gain;
+  }
+  /* per clip: what real Lumetri made of it that the model (with the gain) didn't expect */
+  function residual(shots, outs, vals, gain) {
+    shots.forEach(function (sh, i) {
+      if (!outs[i]) return;
+      var real = realLook(sh, outs[i]); sh.err = null;
+      var pred = predictedWith(sh, vals(sh), gain), e = {};
+      MKEYS.forEach(function (k) { e[k] = clamp((real[k] - pred[k]) * 0.85, -0.25, 0.25); });
+      sh.err = e; sh.real = real; sh.miss = sh.goal ? miss(real, sh.goal) : null;
+    });
+  }
+  function toModel(sh, t, gain) {        // the model target that should make real Lumetri land on t
+    var o = {}; Object.keys(t).forEach(function (k) {
+      var want = t[k] - (sh.err && sh.err[k] || 0);
+      o[k] = gain && gain[k] ? sh.in[k] + (want - sh.in[k]) / gain[k] : want;
+    });
+    return o;
+  }
+  /* a clip seen twice (values v1 → picture r1, v2 → r2): how strongly Lumetri acts on this clip,
+     per measure; aim from the better of the two */
+  function secant(sh, v1, r1, v2, r2, gain) {
+    var m1 = measureWith(sh, v1), m2 = measureWith(sh, v2), o = {};
+    MKEYS.forEach(function (k) {
+      var dm = m2[k] - m1[k], dr = r2[k] - r1[k];
+      var slope = Math.abs(dm) > EPS[k] && dr * dm > 0 ? clamp(dr / dm, 0.35, 3) : (gain && gain[k]) || 1;
+      var b = Math.abs(r1[k] - sh.goal[k]) < Math.abs(r2[k] - sh.goal[k]) ? [m1[k], r1[k]] : [m2[k], r2[k]];
+      o[k] = b[0] + clamp((sh.goal[k] - b[1]) / slope, -0.3, 0.3);
+    });
+    return o;
+  }
+
+  /* opts: {option ("natural" | "cinematic"), hero, heroReal, mood (0-100), groups (reuse), gain} */
+  function grade(shots, opts) {
+    var hero = opts.hero || null, groups = opts.groups || scenes(shots), gain = opts.gain || null;
+    if (hero) hero.base = hero.base || identity();
+    aim(shots, groups, {hero: hero, heroReal: opts.heroReal, mood: opts.mood, option: opts.option});
+    function forModel(sh, t) { sh.goal = {}; Object.keys(t).forEach(function (k) { sh.goal[k] = t[k]; }); return toModel(sh, t, gain); }
+    shots.forEach(function (sh) { sh.target = forModel(sh, sh.target); if (sh !== hero) sh.base = solve(sh, sh.target); });
+    // the clips of one scene meet: where some couldn't reach the aim, the scene aims at what all reached
+    groups.forEach(function (gp) {
+      var list = gp.list.filter(function (sh) { return sh !== hero; });
+      if (gp.list.length < 2 || !list.length) return;
+      var got = gp.list.map(function (sh) { return predicted(sh, gain); }), meet = {};
+      MKEYS.forEach(function (k) { meet[k] = hero && hero.group === gp.list[0].group ? (opts.heroReal || got[gp.list.indexOf(hero)])[k] : median(got.map(function (x) { return x[k]; })); });
+      monotone(meet);
+      if (gp.list.some(function (sh, i) { return miss(got[i], meet) > 0.7; })) list.forEach(function (sh) { sh.target = forModel(sh, meet); sh.base = solve(sh, sh.target); });
+    });
+    return groups;
+  }
+  function final(base, nd) {             // a clip's values after the nudges (strength, warmth, brightness, contrast, saturation)
+    var k = nd.strength / 100, v = {};
+    KEYS.forEach(function (key) { v[key] = key === "saturation" ? 100 + (base.saturation - 100) * k : base[key] * k; });
+    v.temperature += nd.warmth || 0; v.exposure += (nd.bright || 0) / 50; v.contrast += nd.contrast || 0; v.saturation += nd.sat || 0;
+    var R = {temperature: [-100, 100], tint: [-100, 100], exposure: [-4, 4], contrast: [-100, 100], highlights: [-100, 100], shadows: [-100, 100], whites: [-100, 100], blacks: [-100, 100], saturation: [0, 200]};
+    KEYS.forEach(function (key) { var dec = key === "exposure" ? 100 : 10; v[key] = Math.round(clamp(v[key], R[key][0], R[key][1]) * dec) / dec; });
+    return v;
+  }
+
+  global.RWGrade = {VERSION: "2.2", KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
+                    grade: grade, solve: solve, measureWith: measureWith, realLook: realLook, render: render, final: final, clamp: clamp,
+                    median: median, calibrate: calibrate, residual: residual, predicted: predicted, miss: miss, why: why,
+                    forModel: toModel, secant: secant};
+  if (typeof module !== "undefined" && module.exports) module.exports = global.RWGrade;
+})(typeof window !== "undefined" ? window : globalThis);

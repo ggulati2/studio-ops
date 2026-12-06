@@ -1,0 +1,95 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Red Wed Grade</title>
+<style>
+  :root{--bg:#232323;--box:#2a2a2a;--line:#3a3a3a;--ink:#e6e6e6;--dim:#a9a9a9;--mute:#8a8a8a;--red:#a51c24;--amber:#e0a030}
+  *{box-sizing:border-box}
+  body{font:12px/1.45 -apple-system,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:12px}
+  h1{font-size:15px;margin:0}h2{font-size:12px;margin:0 0 6px;color:#fff}p{margin:5px 0;color:var(--dim)}
+  .box{border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0;background:var(--box)}
+  button{font:inherit;padding:7px 11px;border-radius:6px;border:1px solid #555;background:#3a3a3a;color:#fff;cursor:pointer}
+  button.primary{background:var(--red);border-color:var(--red);font-weight:600}button:disabled{opacity:.45;cursor:default}
+  button.small{padding:4px 8px;font-size:11px}
+  select{font:inherit;background:#1b1b1b;color:#fff;border:1px solid #444;border-radius:5px;padding:4px;max-width:100%}
+  .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  label{display:flex;gap:6px;align-items:center;margin:5px 0;color:var(--dim)}label span{flex:1}
+  .slider{display:block;margin:7px 0}.slider span{float:right;color:#fff}.slider input{width:100%}
+  .bar{height:5px;background:#1b1b1b;border-radius:3px;overflow:hidden;margin:8px 0 4px}.bar i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
+  .ok{color:#7fd18b}.err{color:#ff8a80}.muted{color:var(--mute)}b{color:#fff}
+  .warn{border:1px solid var(--amber);border-radius:6px;padding:7px 8px;color:#f3d9a4;margin:6px 0}
+  .tag{font-size:10px;color:#111;background:#c9a227;border-radius:3px;padding:0 4px;margin-right:4px}
+  .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(74px,1fr));gap:5px;margin-top:8px}
+  .shot{position:relative;border:1px solid transparent;border-radius:5px;overflow:hidden;cursor:pointer;background:#111;padding:0}
+  .shot img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+  .shot i{position:absolute;left:4px;bottom:4px;width:8px;height:8px;border-radius:50%}
+  .shot.off{border-color:var(--amber)}.shot.off::after{content:"!";position:absolute;top:2px;right:3px;font-weight:700;color:#111;background:var(--amber);border-radius:50%;width:13px;height:13px;font-size:10px;text-align:center;line-height:13px}
+  .shot.ref{border-color:#c9a227}.shot.ref::before{content:"Reference";position:absolute;top:2px;left:2px;font-size:9px;background:#c9a227;color:#111;padding:0 4px;border-radius:3px}
+  .opt{border-top:1px solid var(--line);padding:8px 0 2px;margin-top:6px}
+  .opt-head{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .mb{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-top:6px}
+  .mb img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:3px;background:#111}
+  details summary{cursor:pointer;color:#fff;font-weight:600}
+  .luts{margin-top:6px}.lut{display:flex;justify-content:space-between;gap:6px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+  ul.flags{margin:4px 0 0;padding-left:16px;color:var(--dim)}
+  [hidden]{display:none!important}
+</style></head>
+<body>
+  <h1>Red Wed Grade</h1>
+  <p class="muted" id="seq">Looking for your sequence…</p>
+
+  <div class="box" id="start">
+    <h2>Round one, on this sequence</h2>
+    <p>Looks at every clip, shows you two looks on a moodboard, and once you pick one, matches every clip to it: same light curve, contrast, colour, skin and saturation. Real Lumetri values you can change (round two is yours).</p>
+    <label><input type="checkbox" id="onlySel"> Only the clips I've selected</label>
+    <label title="After grading, the panel looks at every clip as Premiere shows it, corrects each one that didn't land and checks again (up to four looks). Takes about three times as long."><input type="checkbox" id="verify" checked> Check in Premiere and correct (more accurate)</label>
+    <label title="One still per clip instead of five: faster, a little less steady."><input type="checkbox" id="quick"> Quick (one still per clip)</label>
+    <div class="row">
+      <button class="primary" id="grade">Show me the looks</button>
+      <button id="match" title="Select the clip that looks right (grade it by hand if you like), then match every other clip to it">Match to selected clip</button>
+      <button id="cancel" hidden>Stop</button>
+    </div>
+    <div class="bar" id="barBox" hidden><i id="bar"></i></div>
+    <p id="status"></p>
+  </div>
+
+  <div class="box" id="board" hidden>
+    <h2>Pick a look</h2>
+    <p>One still per scene. Nothing is graded yet: pick a look and the whole sequence is graded to it. (A preview: the real grade is checked in Premiere.)</p>
+    <div class="warn" id="logWarn" hidden></div>
+    <label class="slider" title="0%: every scene the same. Higher: night or stage scenes stay a little darker or warmer, as shot.">Keep scene mood <span id="o-bmood">10%</span><input type="range" id="bmood" min="0" max="100" value="10"></label>
+    <label>Preview a look LUT on top <select id="boardLut"><option value="">None</option></select></label>
+    <div class="opt"><div class="opt-head"><b>Before</b><span class="muted">as shot</span></div><div class="mb" id="mb-before"></div></div>
+    <div class="opt"><div class="opt-head"><span><b>A · Natural</b> <span class="muted" id="about-natural"></span></span><button class="primary" data-pick="natural">Use Natural</button></div><div class="mb" id="mb-natural"></div></div>
+    <div class="opt"><div class="opt-head"><span><b>B · Cinematic</b> <span class="muted" id="about-cinematic"></span></span><button class="primary" data-pick="cinematic">Use Cinematic</button></div><div class="mb" id="mb-cinematic"></div></div>
+    <div class="row" style="margin-top:8px"><button class="small" id="boardCancel">Cancel: put the clips back</button></div>
+  </div>
+
+  <div class="box" id="after" hidden>
+    <h2>Adjust everything at once</h2>
+    <label class="slider" title="0%: every scene looks the same. Higher: night or stage scenes stay a little darker or warmer, as shot.">Keep scene mood <span id="o-mood">10%</span><input type="range" id="mood" min="0" max="100" value="10"></label>
+    <label class="slider">Strength <span id="o-strength">100%</span><input type="range" id="strength" min="0" max="150" value="100" data-nudge></label>
+    <label class="slider">Warmth <span id="o-warmth">0</span><input type="range" id="warmth" min="-30" max="30" value="0" data-nudge></label>
+    <label class="slider">Brightness <span id="o-bright">0</span><input type="range" id="bright" min="-50" max="50" value="0" data-nudge></label>
+    <label class="slider">Contrast <span id="o-contrast">0</span><input type="range" id="contrast" min="-30" max="30" value="0" data-nudge></label>
+    <label class="slider">Saturation <span id="o-sat">0</span><input type="range" id="sat" min="-30" max="30" value="0" data-nudge></label>
+    <div class="row"><button class="small" id="undo">Undo the grade</button><button class="small" id="recheck">Check again in Premiere</button><button class="small" id="report" title="Saves the panel's measurements (no pictures) as a small file on your Desktop, to send when a grade looks wrong">Save a report</button></div>
+    <p class="muted" id="summary"></p>
+    <div id="flagBox" hidden><p><b>Have a look at these</b></p><ul class="flags" id="flags"></ul></div>
+    <div class="shots" id="shots"></div>
+    <p class="muted">Click a clip to jump to it. Same dot colour = same scene. <span style="color:var(--amber)">!</span> = still off (hover for why).</p>
+  </div>
+
+  <div class="box">
+    <h2>Use a LUT</h2>
+    <p>Load any LUT from your computer (<b>.cube</b>, <b>.3dl</b> or <b>.look</b>): an agency look, a film look, your camera's log LUT. It goes into Lumetri's own list, for every project.</p>
+    <label><input type="radio" name="lutKind" value="Creative" checked> <span><b>As a look</b> · Lumetri → Creative → Look. For the agency / film look: put it on an Adjustment Layer over the graded clips.</span></label>
+    <label><input type="radio" name="lutKind" value="Technical"> <span><b>As an input LUT</b> · Lumetri → Basic Correction → Input LUT. For log footage (S-Log, V-Log, C-Log…): set it on those clips <i>before</i> grading.</span></label>
+    <div class="row"><button id="lutPick">Load LUT…</button><button class="small" id="openLuts">Open the LUT folder</button></div>
+    <input type="file" id="lutFile" accept=".cube,.3dl,.look" multiple hidden>
+    <p id="lutStatus" class="muted"></p>
+    <div class="luts" id="luts"></div>
+    <p class="muted">New LUTs show in Lumetri after Premiere restarts. While grading, adjustment layers are switched off for the stills, so a look on top doesn't change the matching. Looks (.cube) can be previewed on the moodboard.</p>
+  </div>
+  <p class="muted" id="ver"></p>
+<script src="js/rwgrade.js"></script>
+<script src="panel.js"></script>
+</body></html>

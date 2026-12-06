@@ -6,3 +6,5 @@ staticfiles/
 .venv/
 .vercel/
 .env*
+premiere_panel/*.zip
+RedWedGrade-*.zip
