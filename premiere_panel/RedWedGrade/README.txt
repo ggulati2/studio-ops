@@ -1,10 +1,20 @@
-Red Wed Grade 2.2 · Premiere Pro panel (colour round one)
+Red Wed Grade 2.3 · Premiere Pro panel (colour round one)
 
 Install (once):
   Windows: double-click install-windows.bat
   Mac:     right-click install-mac.command → Open (macOS asks to confirm the first time)
 Then restart Premiere Pro and open Window → Extensions → Red Wed Grade.
-Needs Premiere Pro 2021 (15.0) or newer. Installing 2.2 replaces any older Red Wed Grade.
+Needs Premiere Pro 2021 (15.0) or newer. Installing 2.3 replaces any older Red Wed Grade.
+
+New in 2.3:
+  - The first grade learns how YOUR Premiere's Lumetri behaves (about a minute, once): it moves each
+    slider on one clip, looks at the result and puts the clip back. Grades are worked out from what it
+    learned, so values come out much smaller. "Learn my Premiere again" redoes it (after a Premiere update).
+  - Natural is a light touch now: each scene gets one gentle change towards a clean, healthy look
+    (it keeps most of how it was shot); Cinematic goes further.
+  - Shots in the same scene (wide and close-up) are matched on skin or grey things and on the scene
+    as a whole, not forced to the same frame average, so close-ups don't swing warm or cool.
+  - Among tries that look the same, the one with gentler values wins.
 
 Grading:
   1. Open the teaser / trailer / highlight sequence (click its timeline).

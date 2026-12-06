@@ -61,7 +61,83 @@
     x += v.blacks / 100 * 0.12 * (1 - sm(0, 0.3, x));
     return x;
   }
+  /* ---------------- Lumetri as measured in this Premiere (learn) ----------------
+     A slider moved a known amount on one clip, a still before and after: for every input level and
+     channel, what came out. That's the slider's real curve; the model then uses these curves
+     (scaled with the value, one after the other in Lumetri's order) instead of the guessed one. */
+  var CAL = null, CAL_ORDER = ["temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks"];
+  var LEARN = [["exposure", 1], ["exposure", -1], ["contrast", 50], ["contrast", -50], ["highlights", 50], ["highlights", -50],
+               ["shadows", 50], ["shadows", -50], ["whites", 50], ["whites", -50], ["blacks", 50], ["blacks", -50],
+               ["temperature", 40], ["temperature", -40], ["tint", 40], ["tint", -40], ["saturation", 150]];
+  function learnCurve(img0, img1) {      // per channel: mean output for each input level (as a change), gaps filled, smoothed
+    var a = img0.data, b = img1.data, out = [];
+    for (var c = 0; c < 3; c++) {
+      var sum = new Float64Array(256), n = new Float64Array(256), d = new Float32Array(256), i;
+      for (i = 0; i < a.length; i += 4) { sum[a[i + c]] += b[i + c]; n[a[i + c]]++; }
+      var known = [];
+      for (i = 0; i < 256; i++) if (n[i] >= 2) { d[i] = (sum[i] / n[i] - i) / 255; known.push(i); }
+      if (!known.length) { out.push(Array.prototype.slice.call(d)); continue; }
+      for (i = 0; i < 256; i++) {
+        if (n[i] >= 2) continue;
+        var lo = -1, hi = -1;
+        for (var j = 0; j < known.length; j++) { if (known[j] < i) lo = known[j]; else { hi = known[j]; break; } }
+        d[i] = lo < 0 ? d[hi] : hi < 0 ? d[lo] : d[lo] + (d[hi] - d[lo]) * (i - lo) / (hi - lo);
+      }
+      var sm2 = new Float32Array(256);
+      for (i = 0; i < 256; i++) { var t = 0, m = 0; for (var k = Math.max(0, i - 3); k <= Math.min(255, i + 3); k++) { t += d[k]; m++; } sm2[i] = t / m; }
+      out.push(Array.prototype.map.call(sm2, function (x) { return Math.round(x * 10000) / 10000; }));
+    }
+    return out;
+  }
+  function learnSat(img0, img1, value) { // how much the colour (distance from grey) grows per step of Saturation
+    var a = img0.data, b = img1.data, num = 0, den = 0;
+    for (var i = 0; i < a.length; i += 4) {
+      var Y0 = luma(a, i), Y1 = luma(b, i);
+      for (var c = 0; c < 3; c++) { var x0 = a[i + c] - Y0, x1 = b[i + c] - Y1; if (Math.abs(x0) > 6 && b[i + c] > 3 && b[i + c] < 252) { num += x1 * x0; den += x0 * x0; } }
+    }
+    var f = den ? num / den : 1;
+    return clamp((f - 1) / ((value - 100) / 100), 0.2, 3);
+  }
+  /* stills: {base: ImageData at neutral, [slider, value, ImageData], …} → the calibration */
+  function learn(base, shots) {
+    var cal = {sliders: {}, sat: 1};
+    shots.forEach(function (x) {
+      if (x[0] === "saturation") { cal.sat = learnSat(base, x[2], x[1]); return; }
+      var sl = cal.sliders[x[0]] || (cal.sliders[x[0]] = {});
+      sl[x[1] > 0 ? "pos" : "neg"] = {v: Math.abs(x[1]), d: learnCurve(base, x[2])};
+    });
+    return cal;
+  }
+  function setCalibration(c) { CAL = c && c.sliders ? c : null; }
+  function calLuts(v) {                  // 3 × 256: what Lumetri makes of each input level with these values
+    var luts = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
+    for (var c = 0; c < 3; c++) for (var i = 0; i < 256; i++) {
+      var x = i / 255;
+      for (var s2 = 0; s2 < CAL_ORDER.length; s2++) {
+        var key = CAL_ORDER[s2], val = v[key], sl = CAL.sliders[key];
+        if (!val || !sl) continue;
+        var side = val > 0 ? sl.pos : sl.neg; if (!side) continue;
+        var f = x * 255, i0 = Math.max(0, Math.min(254, Math.floor(f))), fr = f - i0, dd = side.d[c];
+        x += (dd[i0] + (dd[i0 + 1] - dd[i0]) * fr) * Math.abs(val) / side.v;
+        x = clamp(x, 0, 1);
+      }
+      luts[c][i] = x;
+    }
+    return luts;
+  }
+  function renderCal(src, v, out, L, mix) {
+    var d = src.data, o = out.data, N = d.length / 4, lu = calLuts(v), k = 1 + CAL.sat * (v.saturation - 100) / 100;
+    mix = mix == null ? 1 : mix;
+    for (var i = 0; i < N; i++) {
+      var r = lu[0][d[i * 4]], g = lu[1][d[i * 4 + 1]], b = lu[2][d[i * 4 + 2]], Y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = clamp(Y + (r - Y) * k, 0, 1); g = clamp(Y + (g - Y) * k, 0, 1); b = clamp(Y + (b - Y) * k, 0, 1);
+      if (L && mix > 0) { var q = lutAt(L, r, g, b); r = r + (q[0] - r) * mix; g = g + (q[1] - g) * mix; b = b + (q[2] - b) * mix; }
+      o[i * 4] = r * 255; o[i * 4 + 1] = g * 255; o[i * 4 + 2] = b * 255; o[i * 4 + 3] = 255;
+    }
+    return out;
+  }
   function render(src, v, out, L, mix) {
+    if (CAL) return renderCal(src, v, out, L, mix);
     var d = src.data, o = out.data, N = d.length / 4, ek = Math.pow(2, v.exposure), wt = v.temperature * 0.0035, wm = v.tint * 0.003;
     var gr = ek * (1 + wt), gg = ek * (1 - wm), gb = ek * (1 - wt), sat = v.saturation / 100;
     mix = mix == null ? 1 : mix;
@@ -130,7 +206,7 @@
       if (Math.max(c1, c2, c3) - Math.min(c1, c2, c3) < 20) grey.push(i);
     }
     tot = Math.max(1, tot);
-    return {mid: mid.length > tot * 0.05 ? mid : null, grey: grey.length > tot * 0.03 ? grey : null, skin: skin.length > tot * 0.03 ? skin : null};
+    return {mid: mid.length > tot * 0.05 ? mid : null, grey: grey.length > tot * 0.03 ? grey : null, skin: skin.length > tot * 0.06 ? skin : null};
   }
   function colour(img, list) {
     if (!list) return null;
@@ -203,6 +279,13 @@
   // tone sliders solved together: [key, step, low, high, scale (how big a move is "a lot")]
   var TONE = [["exposure", 0.1, -3, 3, 1], ["contrast", 5, -70, 100, 50], ["highlights", 5, -100, 70, 60],
               ["shadows", 5, -70, 100, 60], ["whites", 5, -80, 100, 60], ["blacks", 5, -100, 80, 60]];
+  /* how far each look may move a clip: Natural is a light touch, a reference clip may need more.
+     [low, high] per slider, saturation, temperature / tint (±), and the pull towards 0 (lam) */
+  var RANGES = {
+    natural: {exposure: [-1.5, 1.5], contrast: [-40, 50], highlights: [-60, 40], shadows: [-40, 60], whites: [-50, 50], blacks: [-50, 50], sat: [70, 135], temperature: 60, tint: 50, lam: 0.022},
+    cinematic: {exposure: [-2, 2], contrast: [-50, 70], highlights: [-80, 50], shadows: [-50, 70], whites: [-60, 60], blacks: [-70, 60], sat: [55, 135], temperature: 80, tint: 60, lam: 0.016},
+    reference: {exposure: [-2.5, 2.5], contrast: [-60, 80], highlights: [-90, 60], shadows: [-60, 90], whites: [-70, 80], blacks: [-90, 70], sat: [45, 155], temperature: 90, tint: 80, lam: 0.012}
+  };
   var SAT = [35, 165], QW = [0.6, 0.9, 1, 1.3, 1, 0.9, 0.6], LAM = 0.012, LIMIT_NAMES = {exposure: "exposure", contrast: "contrast", highlights: "highlights", shadows: "shadows", whites: "whites", blacks: "blacks", saturation: "saturation", temperature: "warmth", tint: "tint"};
   function linSolve(A, b) {              // small dense system, partial pivoting
     var n = b.length, M = A.map(function (r, i) { return r.concat([b[i]]); });
@@ -215,27 +298,30 @@
     return M.map(function (r, i) { return Math.abs(r[i]) < 1e-12 ? 0 : r[n] / r[i]; });
   }
   function solve(sh, tgt) {
+    var R = RANGES[sh.range] || RANGES.natural, lamS = R.lam;
+    WB.t = R.temperature; WB.g = R.tint; SAT = R.sat;
+    var T = TONE.map(function (p) { return [p[0], p[1], R[p[0]][0], R[p[0]][1], p[4]]; });
     var wb = wbFor(tgt.t - sh.in.t, tgt.g - sh.in.g), v = identity();
     v.temperature = wb.temperature; v.tint = wb.tint;
     for (var it = 0; it < 6; it++) {
       // the light: all tone sliders at once (Levenberg–Marquardt, a little pull towards 0 so no slider goes wild)
       var f0 = measureWith(sh, v), r0 = QK.map(function (k, i) { return (tgt[k] - f0[k]) * QW[i]; }), J = [];
-      TONE.forEach(function (p) {
+      T.forEach(function (p) {
         var x0 = v[p[0]], hh = x0 + p[1] > p[3] ? -p[1] : p[1];
         v[p[0]] = x0 + hh; var f1 = measureWith(sh, v); v[p[0]] = x0;
         J.push(QK.map(function (k, i) { return (f1[k] - f0[k]) / hh * QW[i]; }));
       });
-      var n = TONE.length, A = [], b = [];
+      var n = T.length, A = [], b = [];
       for (var a = 0; a < n; a++) {
         A.push([]);
-        var reg = Math.pow(LAM / TONE[a][4], 2), s = 0;
+        var reg = Math.pow(lamS / T[a][4], 2), s = 0;
         for (var c = 0; c < n; c++) { var t = 0; for (var q = 0; q < QK.length; q++) t += J[a][q] * J[c][q]; A[a].push(t); }
         A[a][a] = A[a][a] * 1.15 + reg + 1e-9;
         for (var q2 = 0; q2 < QK.length; q2++) s += J[a][q2] * r0[q2];
-        b.push(s - reg * v[TONE[a][0]]);
+        b.push(s - reg * v[T[a][0]]);
       }
       var dx = linSolve(A, b);
-      TONE.forEach(function (p, j) { v[p[0]] = clamp(v[p[0]] + clamp(dx[j], -(p[3] - p[2]) / 4, (p[3] - p[2]) / 4), p[2], p[3]); });
+      T.forEach(function (p, j) { v[p[0]] = clamp(v[p[0]] + clamp(dx[j], -(p[3] - p[2]) / 4, (p[3] - p[2]) / 4), p[2], p[3]); });
       // saturation
       var s0 = measureWith(sh, v).sat; v.saturation += 8; var s1 = measureWith(sh, v).sat; v.saturation -= 8;
       var sl = (s1 - s0) / 8;
@@ -245,7 +331,7 @@
       v.temperature = w2.temperature; v.tint = w2.tint;
     }
     var lim = [];                        // sliders that ended at their limit: the clip may not reach the look
-    TONE.forEach(function (p) { if (v[p[0]] <= p[2] + (p[3] - p[2]) * 0.01 || v[p[0]] >= p[3] - (p[3] - p[2]) * 0.01) lim.push(LIMIT_NAMES[p[0]]); });
+    T.forEach(function (p) { if (v[p[0]] <= p[2] + (p[3] - p[2]) * 0.01 || v[p[0]] >= p[3] - (p[3] - p[2]) * 0.01) lim.push(LIMIT_NAMES[p[0]]); });
     if (v.saturation <= SAT[0] + 1 || v.saturation >= SAT[1] - 1) lim.push("saturation");
     if (Math.abs(v.temperature) >= WB.t - 0.5) lim.push("warmth");
     if (Math.abs(v.tint) >= WB.g - 0.5) lim.push("tint");
@@ -272,56 +358,80 @@
       gp.list.forEach(function (sh) { sh.group = i; });
       gp.in = {}; MKEYS.concat(["nt", "ng"]).forEach(function (k) { gp.in[k] = median(gp.list.map(function (sh) { return sh.in[k]; })); });
       var sk = gp.list.filter(function (sh) { return sh.in.st != null; });
-      gp.skin = sk.length * 2 >= gp.list.length ? {t: median(sk.map(function (sh) { return sh.in.st; })), g: median(sk.map(function (sh) { return sh.in.sg; }))} : null;
+      gp.skin = sk.length * 3 >= gp.list.length * 2 ? {t: median(sk.map(function (sh) { return sh.in.st; })), g: median(sk.map(function (sh) { return sh.in.sg; }))} : null;
     });
     return groups;
   }
   /* the looks offered on the moodboard: a brightness curve to aim at (how much of it vs the film's
      own), saturation, and warmth (t: blue:red, lower = warmer) */
+  /* the looks offered on the moodboard. The film's own look is the start; a look moves it part of
+     the way (pull) towards its curve, never more than cap per level; saturation as a ratio of the
+     film's own; warm: lower t = warmer; cast: how much of a colour cast is taken out, at most castCap */
   var OPTIONS = {
-    natural: {name: "Natural", about: "clean and true to life: balanced light, neutral colour, natural skin",
-              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.6, sat: 0.30, satPull: 0.5, warm: 0},
+    natural: {name: "Natural", about: "a light touch: your footage's own look, evened out, with casts and skin corrected",
+              curve: [0.035, 0.10, 0.22, 0.42, 0.63, 0.80, 0.93], pull: 0.3, cap: 0.06, satAim: 0.30, satPow: 0.3, satRange: [0.88, 1.12], warm: 0, cast: 0.8, castCap: 0.3},
     cinematic: {name: "Cinematic", about: "richer contrast, deeper shadows, softer highlights, a little warmer and less saturated",
-                curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.8, sat: 0.22, satPull: 0.7, warm: -0.11}
+                curve: [0.015, 0.05, 0.14, 0.33, 0.54, 0.74, 0.89], pull: 0.6, cap: 0.12, satAim: 0.22, satPow: 0.5, satRange: [0.75, 1.0], warm: -0.08, cast: 0.9, castCap: 0.45}
   };
+  // within a scene: how much of a clip's own difference from the scene is taken out (framing changes
+  // the picture: a wide window shot and a close-up of a scarf shouldn't be forced to the same numbers)
+  var PULL = {q02: 0.3, q10: 0.3, q25: 0.4, q50: 0.5, q75: 0.4, q90: 0.3, q98: 0.3, sat: 0.25};
   function monotone(o) { for (var i = 1; i < QK.length; i++) o[QK[i]] = Math.max(o[QK[i]], o[QK[i - 1]] + 0.008); for (var j = 0; j < QK.length; j++) o[QK[j]] = clamp(o[QK[j]], 0, 0.995); return o; }
-  function aim(shots, groups, opts) {    // each clip's target
+  /* every clip's target. A scene gets one change (its look); each clip in it gets that same change,
+     plus a part of the way to the scene for its own brightness, light curve and saturation, and for
+     colour, what makes the things that should match really match: skin, or else grey / white things. */
+  function aim(shots, groups, opts) {
     var hero = opts.hero, mood = (opts.mood == null ? 10 : opts.mood) / 100, opt = OPTIONS[opts.option] || OPTIONS.natural;
     var film = {}, ref, from, hs = hero && groups[hero.group];
     MKEYS.concat(["nt", "ng"]).forEach(function (k) { film[k] = median(shots.map(function (sh) { return sh.in[k]; })); });
     if (hero) { ref = opts.heroReal || measureWith(hero, hero.base); from = hs.in; }
     else {
       from = film; ref = {};
-      QK.forEach(function (k, i) { ref[k] = film[k] * (1 - opt.pull) + opt.curve[i] * opt.pull; });
+      QK.forEach(function (k, i) { ref[k] = film[k] + clamp((opt.curve[i] - film[k]) * opt.pull, -opt.cap, opt.cap); });
       monotone(ref);
-      ref.sat = clamp(opt.sat * opt.satPull + film.sat * (1 - opt.satPull), 0.12, 0.45);
-      ref.nt = film.nt - (film.nt - clamp(film.nt, -0.66, 0.05)) * 0.5 + opt.warm;   // keep the film's warmth; only half-correct a film that is clearly too blue / orange
-      ref.ng = film.ng - (film.ng - clamp(film.ng, -0.09, 0.066)) * 0.5;
+      ref.sat = film.sat * clamp(Math.pow(opt.satAim / Math.max(0.03, film.sat), opt.satPow), opt.satRange[0], opt.satRange[1]);
+      // keep the film's warmth; only part-correct a film that is clearly too blue / orange / green / magenta
+      ref.nt = film.nt - clamp((film.nt - clamp(film.nt, -0.66, 0.05)) * 0.5, -0.2, 0.2) + opt.warm;
+      ref.ng = film.ng - clamp((film.ng - clamp(film.ng, -0.09, 0.066)) * 0.5, -0.08, 0.08);
     }
-    // colour per scene: how far its neutrals should move (all, or part in dark scenes; less when little in it is truly grey) …
+    var castCap = hero ? 0.6 : opt.castCap, cast = hero ? 1 : opt.cast;
+    // the scene's colour change: its neutrals towards the look (less in dark scenes; less when little in it is truly grey) …
     groups.forEach(function (gp) {
       var sc = gp.in, tr = clamp(sc.q50 / 0.25, 0.35, 1), sure = gp.list.filter(function (sh) { return sh.full.masks.grey; }).length / gp.list.length * 0.3 + 0.7;
-      gp.dt = ((ref.nt + (sc.nt - from.nt) * mood) - sc.nt) * tr * sure;
-      gp.dg = ((ref.ng + (sc.ng - from.ng) * mood) - sc.ng) * tr * sure;
+      if (hero && gp === hs) { gp.dt = ref.t - hero.in.t; gp.dg = ref.g - hero.in.g; return; }
+      gp.dt = ((ref.nt + (sc.nt - from.nt) * mood) - sc.nt) * tr * sure * cast;
+      gp.dg = ((ref.ng + (sc.ng - from.ng) * mood) - sc.ng) * tr * sure * cast;
     });
-    // … and skin: faces should come out the same colour in every scene (half the say, where there are faces)
+    // … and skin: faces come out the same colour in every scene (half the say, where there are faces)
     var heroSkin = hero && opts.heroReal && opts.heroReal.st != null ? {t: opts.heroReal.st, g: opts.heroReal.sg} : null;
     var land = groups.filter(function (gp) { return gp.skin; }).map(function (gp) { return {t: gp.skin.t + gp.dt, g: gp.skin.g + gp.dg}; });
     var skinAim = heroSkin || (land.length ? {t: median(land.map(function (x) { return x.t; })), g: median(land.map(function (x) { return x.g; }))} : null);
     groups.forEach(function (gp) {
       var sc = gp.in, dt = gp.dt, dg = gp.dg;
-      if (skinAim && gp.skin) { dt = dt * 0.5 + (skinAim.t - gp.skin.t) * 0.5; dg = dg * 0.5 + (skinAim.g - gp.skin.g) * 0.5; }
-      if (hero && gp === hs) gp.aim = {t: ref.t, g: ref.g};
-      else gp.aim = {t: sc.t + clamp(dt, -0.6, 0.6), g: sc.g + clamp(dg, -0.2, 0.2)};
+      if (!(hero && gp === hs) && skinAim && gp.skin) { dt += clamp((skinAim.t - (gp.skin.t + dt)) * 0.3, -0.12, 0.12); dg += clamp((skinAim.g - (gp.skin.g + dg)) * 0.3, -0.05, 0.05); }
+      if (!(hero && gp === hs)) { dt = clamp(dt, -castCap, castCap); dg = clamp(dg, -castCap / 3, castCap / 3); }
+      gp.aim = {t: sc.t + dt, g: sc.g + dg};
+      gp.skinAfter = gp.skin ? {t: gp.skin.t + dt, g: gp.skin.g + dg} : null;
+      if (hero && gp === hs) { QK.forEach(function (k) { gp.aim[k] = ref[k]; }); gp.aim.sat = ref.sat; gp.base = hero.in; return; }
       var rel = Math.pow(Math.max(0.02, sc.q50) / Math.max(0.02, from.q50), mood * 0.6);
       QK.forEach(function (k) { gp.aim[k] = ref[k] * rel; });
       monotone(gp.aim);
-      gp.aim.sat = clamp(ref.sat * Math.pow(Math.max(0.03, sc.sat) / Math.max(0.03, from.sat), mood * 0.6), 0.1, 0.5);
+      gp.aim.sat = ref.sat * Math.pow(Math.max(0.03, sc.sat) / Math.max(0.03, from.sat), mood * 0.6);
+      gp.base = sc;
     });
     shots.forEach(function (sh) {
-      var a = groups[sh.group].aim, tr = clamp(sh.in.q50 / 0.2, 0.4, 1), t = {};       // a very dark clip: its colour reading is shaky
-      QK.forEach(function (k) { t[k] = a[k]; });
-      t.sat = a.sat; t.t = sh.in.t + (a.t - sh.in.t) * tr; t.g = sh.in.g + (a.g - sh.in.g) * tr;
+      var gp = groups[sh.group], a = gp.aim, b = gp.base, t = {};
+      // light: the scene's change, then part of the way to the scene
+      QK.forEach(function (k) { var own = sh.in[k] + (a[k] - b[k]); t[k] = own + (a[k] - own) * PULL[k]; });
+      monotone(t);
+      var ratio = a.sat / Math.max(0.02, b.sat), ownS = sh.in.sat * ratio;
+      t.sat = clamp(ownS + (a.sat - ownS) * PULL.sat, sh.in.sat * 0.82, sh.in.sat * 1.2 + 0.01);
+      // colour: the scene's change, then this clip's skin (or its grey things) onto the scene's
+      var dt = a.t - b.t, dg = a.g - b.g, ct = 0, cg = 0;
+      if (sh.in.st != null && gp.skinAfter) { ct = (gp.skinAfter.t - (sh.in.st + dt)) * 0.5; cg = (gp.skinAfter.g - (sh.in.sg + dg)) * 0.5; }
+      else if (sh.full.masks.grey) { ct = (b.nt - sh.in.nt) * 0.5; cg = (b.ng - sh.in.ng) * 0.5; }
+      var tr = clamp(sh.in.q50 / 0.2, 0.4, 1);            // a very dark clip: its colour reading is shaky
+      t.t = sh.in.t + (dt + clamp(ct, -0.12, 0.12)) * tr; t.g = sh.in.g + (dg + clamp(cg, -0.05, 0.05)) * tr;
       sh.target = t;
     });
   }
@@ -361,7 +471,7 @@
         if (Math.abs(md) > EPS[k] * 1.5) { acc[k][0] += rd * md; acc[k][1] += md * md; }
       });
     });
-    MKEYS.forEach(function (k) { gain[k] = acc[k][1] > 0 ? clamp(acc[k][0] / acc[k][1], 0.4, 2.5) : 1; });
+    MKEYS.forEach(function (k) { gain[k] = acc[k][1] > 0 ? clamp(acc[k][0] / acc[k][1], 0.6, 1.7) : 1; });   // a wild reading must not make the next grade wild
     return gain;
   }
   /* per clip: what real Lumetri made of it that the model (with the gain) didn't expect */
@@ -387,7 +497,7 @@
     var m1 = measureWith(sh, v1), m2 = measureWith(sh, v2), o = {};
     MKEYS.forEach(function (k) {
       var dm = m2[k] - m1[k], dr = r2[k] - r1[k];
-      var slope = Math.abs(dm) > EPS[k] && dr * dm > 0 ? clamp(dr / dm, 0.35, 3) : (gain && gain[k]) || 1;
+      var slope = Math.abs(dm) > EPS[k] && dr * dm > 0 ? clamp(dr / dm, 0.5, 2.2) : (gain && gain[k]) || 1;
       var b = Math.abs(r1[k] - sh.goal[k]) < Math.abs(r2[k] - sh.goal[k]) ? [m1[k], r1[k]] : [m2[k], r2[k]];
       o[k] = b[0] + clamp((sh.goal[k] - b[1]) / slope, -0.3, 0.3);
     });
@@ -399,18 +509,18 @@
     var hero = opts.hero || null, groups = opts.groups || scenes(shots), gain = opts.gain || null;
     if (hero) hero.base = hero.base || identity();
     aim(shots, groups, {hero: hero, heroReal: opts.heroReal, mood: opts.mood, option: opts.option});
-    function forModel(sh, t) { sh.goal = {}; Object.keys(t).forEach(function (k) { sh.goal[k] = t[k]; }); return toModel(sh, t, gain); }
-    shots.forEach(function (sh) { sh.target = forModel(sh, sh.target); if (sh !== hero) sh.base = solve(sh, sh.target); });
-    // the clips of one scene meet: where some couldn't reach the aim, the scene aims at what all reached
-    groups.forEach(function (gp) {
-      var list = gp.list.filter(function (sh) { return sh !== hero; });
-      if (gp.list.length < 2 || !list.length) return;
-      var got = gp.list.map(function (sh) { return predicted(sh, gain); }), meet = {};
-      MKEYS.forEach(function (k) { meet[k] = hero && hero.group === gp.list[0].group ? (opts.heroReal || got[gp.list.indexOf(hero)])[k] : median(got.map(function (x) { return x[k]; })); });
-      monotone(meet);
-      if (gp.list.some(function (sh, i) { return miss(got[i], meet) > 0.7; })) list.forEach(function (sh) { sh.target = forModel(sh, meet); sh.base = solve(sh, sh.target); });
+    shots.forEach(function (sh) {
+      sh.range = hero ? "reference" : (OPTIONS[opts.option] ? opts.option : "natural");
+      sh.goal = {}; Object.keys(sh.target).forEach(function (k) { sh.goal[k] = sh.target[k]; });
+      sh.target = toModel(sh, sh.target, gain);
+      if (sh !== hero) sh.base = solve(sh, sh.target);
     });
     return groups;
+  }
+  /* how heavy a grade is (0 = untouched): to prefer the gentler of two equally good tries */
+  function heavy(v) {
+    return Math.abs(v.exposure) + Math.abs(v.contrast) / 50 + Math.abs(v.highlights) / 60 + Math.abs(v.shadows) / 60 + Math.abs(v.whites) / 60 +
+           Math.abs(v.blacks) / 60 + Math.abs(v.saturation - 100) / 30 + Math.abs(v.temperature) / 50 + Math.abs(v.tint) / 50;
   }
   function final(base, nd) {             // a clip's values after the nudges (strength, warmth, brightness, contrast, saturation)
     var k = nd.strength / 100, v = {};
@@ -421,7 +531,7 @@
     return v;
   }
 
-  global.RWGrade = {VERSION: "2.2", KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
+  global.RWGrade = {VERSION: "2.3", heavy: heavy, aim: aim, LEARN: LEARN, learn: learn, setCalibration: setCalibration, calibrated: function () { return !!CAL; }, KEYS: KEYS, MKEYS: MKEYS, OPTIONS: OPTIONS, LIN: LIN, identity: identity, parseCube: parseCube, prepare: prepare,
                     grade: grade, solve: solve, measureWith: measureWith, realLook: realLook, render: render, final: final, clamp: clamp,
                     median: median, calibrate: calibrate, residual: residual, predicted: predicted, miss: miss, why: why,
                     forModel: toModel, secant: secant};

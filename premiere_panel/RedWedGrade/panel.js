@@ -1,10 +1,12 @@
-/* Red Wed Grade 2.2 (Premiere Pro, CEP). Grades the open sequence where it is:
+/* Red Wed Grade 2.3 (Premiere Pro, CEP). Grades the open sequence where it is:
    1. lists the clips (host.jsx rwClips) and plans stills where each clip is the one you see
       (not covered by a clip above it): 5 per clip (1 in Quick);
    2. puts the clips' Lumetri basics back to neutral (remembered for Undo / Cancel), switches
       titles, graphics and adjustment layers off for a moment, and has Premiere save the stills;
-   3. the engine (js/rwgrade.js) reads every clip and makes two looks (Natural, Cinematic); the
-      moodboard shows one still per scene in each, and nothing is written until one is picked;
+   3. the engine (js/rwgrade.js) reads every clip and makes two looks (Natural: a light touch;
+      Cinematic); the moodboard shows one still per scene in each, and nothing is written until one
+      is picked. A scene gets one change; within it, only skin / grey things / the subject's
+      brightness are matched, so a wide shot and a close-up of the same moment stay alike;
    4. the picked look is solved for every clip and written as real Lumetri settings;
    5. "Check in Premiere": the stills are taken again and every clip is corrected from what
       Premiere really shows (how strongly Lumetri acts, and each clip's own difference), checked
@@ -164,6 +166,44 @@
     await host("rwWrite", Object.keys(before).map(function (id) { return {id: id, v: before[id] || E.identity()}; }));
   }
 
+  /* ---------------- 0. learn how this Premiere's Lumetri really behaves (once) ---------------- */
+  var CAL_KEY = "rw.lumetri.v1";
+  function loadCal() {
+    try { var c = JSON.parse(localStorage.getItem(CAL_KEY) || "null"); E.setCalibration(c); S.cal = c; } catch (e) { S.cal = null; }
+    showVer();
+  }
+  function showVer() {
+    $("ver").textContent = "Red Wed Grade " + E.VERSION + (S.cal ? " · knows your Premiere's Lumetri (learnt " + new Date(S.cal.made).toLocaleDateString() + ")" : " · will learn your Premiere's Lumetri on the first grade");
+  }
+  /* on the clip with the widest range of light and some colour: each slider moved a known amount,
+     a still each time; the engine reads every slider's real curve from them */
+  async function learnPremiere(shots, others, from, to) {
+    var cand = shots.filter(function (sh) { return sh !== S.hero && !sh.logLike; })
+                    .sort(function (a, b) { return (b.in.q98 - b.in.q02 + b.in.sat) - (a.in.q98 - a.in.q02 + a.in.sat); })[0] || shots.filter(function (sh) { return sh !== S.hero; })[0];
+    if (!cand) return;
+    var t = cand.times[Math.floor((cand.times.length - 1) / 2)], c = document.createElement("canvas"); c.width = 192; c.height = Math.round(192 * S.ph / S.pw);
+    var g = c.getContext("2d", {willReadFrequently: true}), n = 0, base = null, list = [], total = E.LEARN.length + 1;
+    async function grab(v) {
+      if (S.stop) throw new Error("Stopped.");
+      await host("rwWrite", [{id: cand.id, v: v}]);
+      var im = await still(t, "L" + (n++));
+      g.drawImage(im, 0, 0, c.width, c.height);
+      bar(from + (to - from) * n / total);
+      status("First time only: learning how your Premiere's Lumetri works (" + n + " of " + total + ")…");
+      return g.getImageData(0, 0, c.width, c.height);
+    }
+    await withCleanTimeline(others, async function () {
+      base = await grab(E.identity());
+      for (var i = 0; i < E.LEARN.length; i++) { var x = E.identity(); x[E.LEARN[i][0]] = E.LEARN[i][1]; list.push([E.LEARN[i][0], E.LEARN[i][1], await grab(x)]); }
+      await host("rwWrite", [{id: cand.id, v: E.identity()}]);
+    });
+    var cal = E.learn(base, list); cal.made = new Date().toISOString(); cal.version = E.VERSION; cal.clip = cand.name;
+    E.setCalibration(cal); S.cal = cal;
+    try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) { /* kept for this session only */ }
+    S.gain = null;                                       // what was learnt before was about the guessed model
+    showVer();
+  }
+
   /* ---------------- 1. look at every clip ---------------- */
   async function analyse(useHero) {
     if (S.busy || S.board) return;
@@ -187,9 +227,12 @@
       before = await host("rwRead", targets.map(function (sh) { return sh.id; }));
       var reset = targets.filter(function (sh) { return before[sh.id]; }).map(function (sh) { return {id: sh.id, v: E.identity()}; });
       if (reset.length) { wasReset = true; await host("rwWrite", reset); }
-      var probes = await withCleanTimeline(p.others, function () { return capture(p.shots, "Looking at clip", 0.02, hero ? 0.3 : 0.9, true); });
+      var learnNow = !S.cal;
+      var probes = await withCleanTimeline(p.others, function () { return capture(p.shots, "Looking at clip", 0.02, learnNow ? 0.6 : hero ? 0.3 : 0.9, true); });
       status("Reading the clips…"); await wait(20);
       p.shots.forEach(function (sh, i) { sh.probe = probes[i]; E.prepare(sh, S.pw, S.ph, K); });
+      S.hero = hero;
+      if (learnNow) await learnPremiere(p.shots, p.others, 0.6, 0.9);
       S.shots = p.shots; S.hero = hero; S.groups = null; S.heroReal = null; S.landed = null; S.undo = before; S.hidden = p.hidden; S.t0 = t0;
       handedOn = true;
       if (hero) { lock(false); await gradeWith(null); return; }
@@ -310,7 +353,10 @@
   }
 
   /* ---------------- 4. check in Premiere ---------------- */
-  function best(sh) { return sh.tries.reduce(function (a, b) { return b.miss < a.miss ? b : a; }); }
+  function best(sh) {                    // the closest try; among about equally close ones, the gentlest grade
+    var low = sh.tries.reduce(function (a, b) { return b.miss < a.miss ? b : a; }).miss;
+    return sh.tries.filter(function (t) { return t.miss <= low * 1.15 + 0.15; }).reduce(function (a, b) { return E.heavy(b.vals) < E.heavy(a.vals) ? b : a; });
+  }
   function addTry(sh, img) {
     var real = E.realLook(sh, img);
     E.residual([sh], [img], values, S.gain);
@@ -424,7 +470,7 @@
     if (!S.shots.length) return;
     function r3(o) { if (!o) return o; var x = {}; Object.keys(o).forEach(function (k) { x[k] = typeof o[k] === "number" ? Math.round(o[k] * 1000) / 1000 : o[k]; }); return x; }
     var rep = {tool: "Red Wed Grade", version: E.VERSION, made: new Date().toISOString(), sequence: S.info && S.info.name, look: S.hero ? "match: " + S.hero.name : S.option,
-               mood: S.mood, nudge: S.nudge, gain: r3(S.gain), landed: S.landed, scenes: S.groups.length,
+               mood: S.mood, nudge: S.nudge, gain: r3(S.gain), landed: S.landed, scenes: S.groups.length, learnt: S.cal ? {made: S.cal.made, clip: S.cal.clip, sat: S.cal.sat} : null,
                clips: S.shots.map(function (sh) { return {name: sh.name, start: sh.start, scene: sh.group, reference: sh === S.hero, measured: r3(sh.in), goal: r3(sh.goal), real: r3(sh.real),
                                                           values: sh === S.hero ? null : values(sh), miss: sh.miss == null ? null : Math.round(sh.miss * 100) / 100, flags: flagsFor(sh),
                                                           bars: sh.bars, droppedStills: sh.dropped}; })};
@@ -502,10 +548,15 @@
 
   /* ---------------- start ---------------- */
   (function start() {
-    $("ver").textContent = "Red Wed Grade " + E.VERSION;
+    loadCal();
     listLuts();
     if (!cep) { status("This only works inside Premiere Pro (Window → Extensions → Red Wed Grade).", "err"); return; }
     refreshSeq().catch(function () {});
     window.addEventListener("focus", function () { if (!S.busy) { refreshSeq().catch(function () {}); listLuts(); } });
+    $("relearn").addEventListener("click", function () {
+      try { localStorage.removeItem(CAL_KEY); } catch (e) { /* fine */ }
+      E.setCalibration(null); S.cal = null; S.gain = null; showVer();
+      status("The panel will learn your Premiere's Lumetri again on the next grade (about a minute, once).", "ok");
+    });
   })();
 })();
