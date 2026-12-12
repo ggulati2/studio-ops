@@ -438,17 +438,25 @@
     log("Reading QC's comments on " + N + " (read only)…", 0.2);
     var tab = await openTab(job.v2, "The " + N);
     var comments = [];
+    // Frame.io only fills in the comment list on a tab that's on screen: bring this window forward and
+    // show the film (as a full check does), read, then put the window that was in front back
+    var me = await chrome.tabs.getCurrent(), back = null;
+    try { back = await chrome.windows.getLastFocused(); } catch (e) { back = null; }
     try {
-      comments = await inTab(tab, fioComments) || [];
-      if (!comments.length) {
-        // the comment list may only fill in once the tab has been shown: show it in this window and try again
+      for (var attempt = 0; attempt < 3 && !comments.length; attempt++) {
+        await chrome.windows.update(myWindow, {focused: true});
         await chrome.tabs.update(tab, {active: true});
-        await AC.sleep(1500);
+        await inTab(tab, fioPrepare);            // waits for the player, so the page has really loaded
         comments = await inTab(tab, fioComments) || [];
+        if (!comments.length) await AC.sleep(3000);
       }
     } finally {
+      chrome.tabs.update(me.id, {active: true}, function () { void chrome.runtime.lastError; });
+      if (back && back.id !== myWindow) chrome.windows.update(back.id, {focused: true}, function () { void chrome.runtime.lastError; });
       chrome.tabs.remove(tab, function () { void chrome.runtime.lastError; });
     }
+    // AutoCheck's own comments are always there: none at all means the list didn't load
+    if (!comments.length) throw new Error("Couldn't read the comments on Frame.io.");
     var maxFF = 0;
     comments.forEach(function (c) { maxFF = Math.max(maxFF, +c.tc.slice(9)); });
     var fps = maxFF >= 25 ? 30 : 25;

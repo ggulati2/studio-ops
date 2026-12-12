@@ -128,7 +128,7 @@ def autocheck_claim(request):
     return JsonResponse({"ok": True, "job": _feedback_job(request, now)})
 
 
-FEEDBACK_HELPER = "1.5.0"                      # helpers before this would take a read job for a full check
+FEEDBACK_HELPER = "1.5.1"                      # before 1.5.0 a read job ran as a full check; 1.5.0 read a hidden tab (0 comments)
 FB_CLAIM = timezone.timedelta(minutes=10)      # a feedback read not reported back by then is handed out again
 
 
@@ -172,7 +172,8 @@ def autocheck_update(request, pk):
         if run.fb_claim_by_id != request.user.pk:
             return JsonResponse({"ok": False}, status=403)
         seen = data.get("seen")
-        if data.get("error") or not isinstance(seen, list):
+        # no comments at all is a read that didn't work (AutoCheck's own flags are always there): try tomorrow
+        if data.get("error") or not isinstance(seen, list) or not seen:
             AutoCheckRun.objects.filter(pk=run.pk).update(fb_read_at=timezone.now(), fb_claim_at=None, fb_claim_by=None)
             return JsonResponse({"ok": True, "learnt": False})
         if len(json.dumps(seen)) > 400_000:

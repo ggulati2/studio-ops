@@ -2128,30 +2128,37 @@ class AutoCheckLearning(SeededTestCase):
         # only helpers that know what a read job is get one (an older one would run a full check)
         self.assertIsNone(qc.post("/qc/autocheck/claim/").json()["job"])
         self.assertIsNone(claim("1.4.0"))
-        job = claim("1.5.0")
+        self.assertIsNone(claim("1.5.0"))                                          # 1.5.0 read a hidden tab: 0 comments
+        job = claim("1.5.1")
         self.assertEqual((job["id"], job["feedback"], job["v2"]), (run.pk, True, "https://f.io/daily"))
-        self.assertIsNone(claim("1.5.0"))                                          # one at a time
+        self.assertIsNone(claim("1.5.1"))                                          # one at a time
         send = lambda c, seen: c.post(f"/qc/autocheck/{run.pk}/update/", json.dumps({"type": "feedback", "seen": seen}),
                                       content_type="application/json")
         self.assertEqual(send(self.login("ag"), []).status_code, 403)              # only whoever was handed it
+        # a read that found no comments at all didn't work (our own flags are always there): not learnt from
+        self.assertFalse(send(qc, []).json()["learnt"])
+        run.refresh_from_db()
+        self.assertEqual(("fb" in run.report, "feedback" in run.report), (False, False))
+        self.Run.objects.filter(pk=run.pk).update(fb_read_at=None)
+        self.assertEqual(claim("1.5.1")["id"], run.pk)
         ours = [{"t": x["t"], "text": x["text"], "ours": True} for x in posted]
         # QC hasn't looked yet: everything still there, nothing of theirs -> nothing to learn, keep reading
         self.assertFalse(send(qc, ours).json()["learnt"])
         run.refresh_from_db()
         self.assertEqual((run.fb_claim_by, run.report["fb"]["reads"], "feedback" in run.report), (None, 1, False))
-        self.assertIsNone(claim("1.5.0"))                                          # read today already
+        self.assertIsNone(claim("1.5.1"))                                          # read today already
         # QC dismissed the blur flag, deleted the pop one and agreed with the blacks one
         seen = [ours[0], {"t": 41, "text": "intended, dreamy shot", "ours": False}, ours[2],
                 {"t": 101, "text": "yes lift the blacks here", "ours": False}]
         self.Run.objects.filter(pk=run.pk).update(fb_read_at=now - timezone.timedelta(hours=21))
-        self.assertEqual(claim("1.5.0")["id"], run.pk)
+        self.assertEqual(claim("1.5.1")["id"], run.pk)
         self.assertFalse(send(qc, seen).json()["learnt"])                          # just changed: QC may not be done
         # a day later, unchanged: QC has finished with it -> learn now
         run.refresh_from_db()
         rep = run.report
         rep["fb"]["since"] = (now - timezone.timedelta(hours=21)).isoformat(timespec="seconds")
         self.Run.objects.filter(pk=run.pk).update(report=rep, fb_read_at=now - timezone.timedelta(hours=21))
-        self.assertEqual(claim("1.5.0")["id"], run.pk)
+        self.assertEqual(claim("1.5.1")["id"], run.pk)
         self.assertTrue(send(qc, seen).json()["learnt"])
         run.refresh_from_db()
         fb = run.report["feedback"]
@@ -2166,6 +2173,22 @@ class AutoCheckLearning(SeededTestCase):
         qc.post(f"/qc/autocheck/{run.pk}/update/", '{"type": "failed", "error": "x"}', content_type="application/json")
         run.refresh_from_db()
         self.assertEqual(run.status, "done")
+
+    def test_empty_reads_from_1_5_0_are_forgotten(self):
+        """1.5.0 read a hidden tab and found 0 comments: those reads (and anything 'learnt' from them)
+        are forgotten so the films get read again; a real read is kept."""
+        import importlib
+        from django.apps import apps
+        now = timezone.now()
+        mk = lambda link, rep: self.Run.objects.create(project=self.p, v2_link=link, status="done", report=rep, fb_read_at=now)
+        empty = mk("https://f.io/e", {"posted": [], "fb": {"comments": 0}, "feedback": {"daily": True, "right": 0}})
+        noted = mk("https://f.io/n", {"posted": [], "fb": {"comments": 0}})
+        real = mk("https://f.io/r", {"posted": [], "fb": {"comments": 12}, "feedback": {"daily": True, "right": 3}})
+        importlib.import_module("ops.migrations.0037_autocheck_undo_empty_reads").undo(apps, None)
+        for r in (empty, noted, real):
+            r.refresh_from_db()
+        self.assertEqual((empty.report, empty.fb_read_at, noted.report), ({"posted": []}, None, {"posted": []}))
+        self.assertEqual((real.report["feedback"]["right"], real.fb_read_at is not None), (3, True))
 
     def test_our_comments_recognised_with_avatar_initials(self):
         """Frame.io shows the commenter's initials first ("RF [Hygiene] …"): still our own comment, so a
@@ -2185,7 +2208,7 @@ class AutoCheckLearning(SeededTestCase):
             project=self.p, v2_link=link, status="done", report={"posted": posted}).pk).update(
             finished_at=now - timezone.timedelta(hours=hours)) and self.Run.objects.get(v2_link=link)
         self.assertFalse(needs_read(mk("https://f.io/fresh", 2)))                 # QC hasn't had time to review
-        self.assertFalse(needs_read(mk("https://f.io/old", 24 * 15)))             # past two weeks
+        self.assertFalse(needs_read(mk("https://f.io/old", 24 * 31)))             # past a month
         followed = mk("https://f.io/followed", 30)
         self.assertTrue(needs_read(followed))
         self.Run.objects.create(project=self.p, v1_link="https://f.io/followed", v2_link="https://f.io/next", status="queued")

@@ -322,7 +322,7 @@ def _teach(p, samples, counts, notes, run, from_run):
 # ---------------------------------------------------------------- the daily feedback read
 SETTLE = timezone.timedelta(hours=20)     # QC's comments unchanged this long: they've finished with it
 LATEST = timezone.timedelta(days=10)      # learn by then at the latest (if QC did anything)
-READ_FOR = timezone.timedelta(days=14)    # stop re-reading a version after this
+READ_FOR = timezone.timedelta(days=30)    # stop re-reading a version after this
 FIRST_READ = timezone.timedelta(hours=12)  # give QC time to review before the first read
 EVERY = timezone.timedelta(hours=20)      # about once a day
 
