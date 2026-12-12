@@ -60,6 +60,29 @@
       });
     });
   }
+  /* Every comment on an open file. Frame.io only fills in the list (and loads more as it scrolls) on a
+     tab that's on screen, so bring this window forward and show the file, read, then put the window that
+     was in front back. Checked against the number of dots on the timeline. */
+  async function readComments(tabId) {
+    var me = await chrome.tabs.getCurrent(), back = null, best = [], total = 0, complete = false;
+    try { back = await chrome.windows.getLastFocused(); } catch (e) { back = null; }
+    try {
+      for (var attempt = 0; attempt < 3 && !complete; attempt++) {
+        if (attempt) await AC.sleep(3000);
+        await chrome.windows.update(myWindow, {focused: true});
+        await chrome.tabs.update(tabId, {active: true});
+        await inTab(tabId, fioPrepare);          // waits for the player, so the page has really loaded
+        var got = await inTab(tabId, fioComments) || [];
+        if (got.length > best.length) best = got;
+        total = Math.max(total, await inTab(tabId, fioCommentCount) || 0);
+        complete = best.length >= total * 0.98 - 0.01 && (best.length > 0 || attempt > 0);
+      }
+    } finally {
+      chrome.tabs.update(me.id, {active: true}, function () { void chrome.runtime.lastError; });
+      if (back && back.id !== myWindow) chrome.windows.update(back.id, {focused: true}, function () { void chrome.runtime.lastError; });
+    }
+    return {comments: best, total: total, complete: complete};
+  }
   async function prepare(tabId) {
     // the stream only starts loading on a visible tab: show it for a moment, then come back here
     var me = await chrome.tabs.getCurrent(), back = null;
@@ -119,9 +142,11 @@
     var comments = [];
     if (t1) {
       log("Reading " + P + "'s comments…", 0.05);
-      comments = await inTab(t1, fioComments) || [];
+      var all1 = await readComments(t1);
+      comments = all1.comments;
+      report.seen_complete = all1.complete;      // Studio Ops never learns from a partial read
       report.v1 = {title: I1.title, duration: I1.duration, comments: comments.length};
-      log(comments.length + " comment(s) on " + P + ".", 0.06);
+      log(comments.length + " comment(s) on " + P + (all1.complete ? "." : " read, of " + all1.total + "."), 0.06);
     }
     var maxFF = 0;
     comments.forEach(function (c) { maxFF = Math.max(maxFF, +c.tc.slice(9)); });
@@ -438,23 +463,11 @@
     log("Reading QC's comments on " + N + " (read only)…", 0.2);
     var tab = await openTab(job.v2, "The " + N);
     var comments = [];
-    // Frame.io only fills in the comment list on a tab that's on screen: bring this window forward and
-    // show the film (as a full check does), read, then put the window that was in front back
-    var me = await chrome.tabs.getCurrent(), back = null;
-    try { back = await chrome.windows.getLastFocused(); } catch (e) { back = null; }
-    try {
-      for (var attempt = 0; attempt < 3 && !comments.length; attempt++) {
-        await chrome.windows.update(myWindow, {focused: true});
-        await chrome.tabs.update(tab, {active: true});
-        await inTab(tab, fioPrepare);            // waits for the player, so the page has really loaded
-        comments = await inTab(tab, fioComments) || [];
-        if (!comments.length) await AC.sleep(3000);
-      }
-    } finally {
-      chrome.tabs.update(me.id, {active: true}, function () { void chrome.runtime.lastError; });
-      if (back && back.id !== myWindow) chrome.windows.update(back.id, {focused: true}, function () { void chrome.runtime.lastError; });
-      chrome.tabs.remove(tab, function () { void chrome.runtime.lastError; });
-    }
+    var all = null;
+    try { all = await readComments(tab); }
+    finally { chrome.tabs.remove(tab, function () { void chrome.runtime.lastError; }); }
+    comments = all.comments;
+    if (!all.complete) throw new Error("Only " + comments.length + " of " + all.total + " comments could be read on Frame.io.");
     // AutoCheck's own comments are always there: none at all means the list didn't load
     if (!comments.length) throw new Error("Couldn't read the comments on Frame.io.");
     var maxFF = 0;

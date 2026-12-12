@@ -48,7 +48,7 @@ async function fioComments() {
   var grab = function () {
     document.querySelectorAll("[data-testid^=comment-cell-]").forEach(function (cell) {
       var id = cell.getAttribute("data-testid").replace("comment-cell-", "");
-      if (got[id]) return;
+      if (got[id] && got[id].tc) return;           // seen half-loaded: look again
       var tcEl = cell.querySelector("[data-testid=comment-prefix-timestamp]");
       var tc = tcEl ? (tcEl.textContent || "").trim() : "";
       if (!/^\d\d:\d\d:\d\d:\d\d$/.test(tc)) {
@@ -84,6 +84,14 @@ async function fioComments() {
     }
   }
   return Object.keys(got).map(function (k) { return got[k]; }).filter(function (c) { return c.tc; });
+}
+
+/* How many comments the file has: Frame.io puts a dot on the timeline for each one, whether or not
+   the list has been scrolled to it. Used to tell a complete read from a partial one. */
+function fioCommentCount() {
+  var ids = {};
+  document.querySelectorAll("[data-testid^=comment-bar-dot-container-]").forEach(function (e) { ids[e.getAttribute("data-testid")] = 1; });
+  return Object.keys(ids).length;
 }
 
 /* Post one comment on this file at `sec` seconds. Returns what Frame.io shows.

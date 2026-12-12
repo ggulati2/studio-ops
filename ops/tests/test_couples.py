@@ -2074,7 +2074,7 @@ class AutoCheckLearning(SeededTestCase):
         run.status, run.started_by = "running", get_user_model().objects.get(username="qc")
         run.save()
         qc = self.login("qc")
-        rep = {"version": "1.3.0", "issues": [], "seen": [{"t": 6, "text": "flash frame here, remove", "ours": False}],
+        rep = {"version": "1.5.2", "issues": [], "seen": [{"t": 6, "text": "flash frame here, remove", "ours": False}],
                "followup": [], "comments": [], "posted": []}
         qc.post(f"/qc/autocheck/{run.pk}/update/", json.dumps({"type": "done", "report": rep}), content_type="application/json")
         run.refresh_from_db()
@@ -2128,10 +2128,10 @@ class AutoCheckLearning(SeededTestCase):
         # only helpers that know what a read job is get one (an older one would run a full check)
         self.assertIsNone(qc.post("/qc/autocheck/claim/").json()["job"])
         self.assertIsNone(claim("1.4.0"))
-        self.assertIsNone(claim("1.5.0"))                                          # 1.5.0 read a hidden tab: 0 comments
-        job = claim("1.5.1")
+        self.assertIsNone(claim("1.5.1"))                                          # older: may not read every comment
+        job = claim("1.5.2")
         self.assertEqual((job["id"], job["feedback"], job["v2"]), (run.pk, True, "https://f.io/daily"))
-        self.assertIsNone(claim("1.5.1"))                                          # one at a time
+        self.assertIsNone(claim("1.5.2"))                                          # one at a time
         send = lambda c, seen: c.post(f"/qc/autocheck/{run.pk}/update/", json.dumps({"type": "feedback", "seen": seen}),
                                       content_type="application/json")
         self.assertEqual(send(self.login("ag"), []).status_code, 403)              # only whoever was handed it
@@ -2140,25 +2140,25 @@ class AutoCheckLearning(SeededTestCase):
         run.refresh_from_db()
         self.assertEqual(("fb" in run.report, "feedback" in run.report), (False, False))
         self.Run.objects.filter(pk=run.pk).update(fb_read_at=None)
-        self.assertEqual(claim("1.5.1")["id"], run.pk)
+        self.assertEqual(claim("1.5.2")["id"], run.pk)
         ours = [{"t": x["t"], "text": x["text"], "ours": True} for x in posted]
         # QC hasn't looked yet: everything still there, nothing of theirs -> nothing to learn, keep reading
         self.assertFalse(send(qc, ours).json()["learnt"])
         run.refresh_from_db()
         self.assertEqual((run.fb_claim_by, run.report["fb"]["reads"], "feedback" in run.report), (None, 1, False))
-        self.assertIsNone(claim("1.5.1"))                                          # read today already
+        self.assertIsNone(claim("1.5.2"))                                          # read today already
         # QC dismissed the blur flag, deleted the pop one and agreed with the blacks one
         seen = [ours[0], {"t": 41, "text": "intended, dreamy shot", "ours": False}, ours[2],
                 {"t": 101, "text": "yes lift the blacks here", "ours": False}]
         self.Run.objects.filter(pk=run.pk).update(fb_read_at=now - timezone.timedelta(hours=21))
-        self.assertEqual(claim("1.5.1")["id"], run.pk)
+        self.assertEqual(claim("1.5.2")["id"], run.pk)
         self.assertFalse(send(qc, seen).json()["learnt"])                          # just changed: QC may not be done
         # a day later, unchanged: QC has finished with it -> learn now
         run.refresh_from_db()
         rep = run.report
         rep["fb"]["since"] = (now - timezone.timedelta(hours=21)).isoformat(timespec="seconds")
         self.Run.objects.filter(pk=run.pk).update(report=rep, fb_read_at=now - timezone.timedelta(hours=21))
-        self.assertEqual(claim("1.5.1")["id"], run.pk)
+        self.assertEqual(claim("1.5.2")["id"], run.pk)
         self.assertTrue(send(qc, seen).json()["learnt"])
         run.refresh_from_db()
         fb = run.report["feedback"]
@@ -2173,6 +2173,43 @@ class AutoCheckLearning(SeededTestCase):
         qc.post(f"/qc/autocheck/{run.pk}/update/", '{"type": "failed", "error": "x"}', content_type="application/json")
         run.refresh_from_db()
         self.assertEqual(run.status, "done")
+
+    def test_partial_reads_teach_nothing(self):
+        """A check that only read the first few comments of the earlier version must not take the rest
+        of our flags for deleted ones; the daily read then learns from that version instead."""
+        import importlib
+        from django.apps import apps
+        from ops.learning import learn, needs_read
+        from ops.models import AutoCheckLesson, AutoCheckTuning
+        now = timezone.now()
+        issues = [{"kind": "blur", "t": 40 * k, "text": f"Shot looks out of focus (soft) {k}.", "sev": 1.3} for k in range(1, 5)]
+        posted = [{"t": x["t"], "text": "[Hygiene] " + x["text"], "ok": True, "issue": k} for k, x in enumerate(issues)]
+        prev = self.Run.objects.create(project=self.p, v2_link="https://f.io/pv1", status="done", report={"issues": issues, "posted": posted})
+        self.Run.objects.filter(pk=prev.pk).update(finished_at=now - timezone.timedelta(days=2))
+        seen = [{"t": 40, "text": posted[0]["text"], "ours": True}]
+        nxt = self.Run.objects.create(project=self.p, v1_link="https://f.io/pv1", v2_link="https://f.io/pv2", status="done",
+                                      report={"seen": seen, "followup": [], "issues": [], "version": "1.5.1"})
+        self.assertIsNone(learn(nxt))
+        nxt.report = {**nxt.report, "version": "1.5.2", "seen_complete": False}
+        nxt.save()
+        self.assertIsNone(learn(nxt))
+        prev.refresh_from_db()
+        self.assertTrue(needs_read(prev))
+        nxt.report = {**nxt.report, "seen_complete": True}
+        nxt.save()
+        self.assertEqual(learn(nxt)["wrong"], 3)
+        # the migration starts again what was learnt from partial reads, keeping a limit a founder locked
+        row = AutoCheckTuning.objects.filter(kind="blur").first()
+        AutoCheckTuning.objects.filter(pk=row.pk).update(factor=1.6)
+        locked = AutoCheckTuning.objects.create(deliverable="z", kind="blur", factor=1.8, locked=True, samples=[[1.2, 0, 1]])
+        importlib.import_module("ops.migrations.0038_autocheck_relearn").relearn(apps, None)
+        for x in (row, locked, prev, nxt):
+            x.refresh_from_db()
+        self.assertEqual((row.factor, row.samples, row.wrong), (1.0, [], 0))
+        self.assertEqual((locked.factor, locked.locked, locked.samples), (1.8, True, []))
+        self.assertTrue(AutoCheckLesson.objects.filter(tuning=row, old_factor=1.6, new_factor=1.0).exists())
+        self.assertEqual(("feedback" in prev.report, "learnt" in nxt.report), (False, False))
+        self.assertTrue(needs_read(prev))
 
     def test_empty_reads_from_1_5_0_are_forgotten(self):
         """1.5.0 read a hidden tab and found 0 comments: those reads (and anything 'learnt' from them)

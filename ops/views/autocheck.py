@@ -128,7 +128,7 @@ def autocheck_claim(request):
     return JsonResponse({"ok": True, "job": _feedback_job(request, now)})
 
 
-FEEDBACK_HELPER = "1.5.1"                      # before 1.5.0 a read job ran as a full check; 1.5.0 read a hidden tab (0 comments)
+FEEDBACK_HELPER = "1.5.2"                      # before 1.5.0 a read job ran as a full check; 1.5.0 read a hidden tab; 1.5.2 counts them
 FB_CLAIM = timezone.timedelta(minutes=10)      # a feedback read not reported back by then is handed out again
 
 

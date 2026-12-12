@@ -83,6 +83,16 @@ def _older(version, than):
     return parts(version or "0") < parts(than)
 
 
+COMPLETE_READS = "1.5.2"     # before this a check read only the first few comments of the earlier version
+
+
+def _partial(report):
+    """True if this check didn't read every comment on the earlier version: a flag it didn't see
+    there isn't one QC deleted, so nothing can be learnt from it."""
+    version = report.get("version")
+    return report.get("seen_complete") is False or bool(version) and _older(version, COMPLETE_READS)
+
+
 def _stale(kind, report):
     """True if this report measured `kind` the old way (its strengths can't teach today's limit)."""
     version = (report or {}).get("version")
@@ -269,7 +279,7 @@ def learn(run):
     from .models import AutoCheckRun
     report = run.report or {}
     prev = previous_run(run)
-    if not prev or not report.get("seen"):
+    if not prev or not report.get("seen") or _partial(report):
         return None
     prev = AutoCheckRun.objects.select_for_update().get(pk=prev.pk)
     if (prev.report or {}).get("feedback"):
@@ -355,9 +365,10 @@ def needs_read(run, now=None):
         return False
     if run.fb_read_at and run.fb_read_at > now - EVERY:
         return False
-    # the next version was already checked against this one: that check learnt (or will learn) from it
+    # a check of the next version is on its way: it will learn from this one (if it already ran and
+    # learnt, "feedback" is set; if it couldn't read every comment, the daily read still does it)
     return not type(run).objects.filter(project_id=run.project_id, event_id=run.event_id, v1_link=run.v2_link,
-                                        status__in=[run.DONE, run.RUNNING, run.QUEUED]).exclude(pk=run.pk).exists()
+                                        status__in=[run.RUNNING, run.QUEUED]).exclude(pk=run.pk).exists()
 
 
 @transaction.atomic
