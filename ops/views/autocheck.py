@@ -128,7 +128,7 @@ def autocheck_claim(request):
     return JsonResponse({"ok": True, "job": _feedback_job(request, now)})
 
 
-FEEDBACK_HELPER = "1.5.2"                      # before 1.5.0 a read job ran as a full check; 1.5.0 read a hidden tab; 1.5.2 counts them
+FEEDBACK_HELPER = "1.5.3"                      # before 1.5.0 a read job ran as a full check; before 1.5.3 some comments were missed
 FB_CLAIM = timezone.timedelta(minutes=10)      # a feedback read not reported back by then is handed out again
 
 
@@ -175,6 +175,8 @@ def autocheck_update(request, pk):
         # no comments at all is a read that didn't work (AutoCheck's own flags are always there): try tomorrow
         if data.get("error") or not isinstance(seen, list) or not seen:
             AutoCheckRun.objects.filter(pk=run.pk).update(fb_read_at=timezone.now(), fb_claim_at=None, fb_claim_by=None)
+            if str(data.get("error") or "").startswith("gone:"):
+                L.film_gone(run)               # no longer on Frame.io: don't open it again every day
             return JsonResponse({"ok": True, "learnt": False})
         if len(json.dumps(seen)) > 400_000:
             return JsonResponse({"ok": False, "error": "too large"}, status=400)

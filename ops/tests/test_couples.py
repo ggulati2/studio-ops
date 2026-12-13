@@ -2128,10 +2128,10 @@ class AutoCheckLearning(SeededTestCase):
         # only helpers that know what a read job is get one (an older one would run a full check)
         self.assertIsNone(qc.post("/qc/autocheck/claim/").json()["job"])
         self.assertIsNone(claim("1.4.0"))
-        self.assertIsNone(claim("1.5.1"))                                          # older: may not read every comment
-        job = claim("1.5.2")
+        self.assertIsNone(claim("1.5.2"))                                          # older: may not read every comment
+        job = claim("1.5.3")
         self.assertEqual((job["id"], job["feedback"], job["v2"]), (run.pk, True, "https://f.io/daily"))
-        self.assertIsNone(claim("1.5.2"))                                          # one at a time
+        self.assertIsNone(claim("1.5.3"))                                          # one at a time
         send = lambda c, seen: c.post(f"/qc/autocheck/{run.pk}/update/", json.dumps({"type": "feedback", "seen": seen}),
                                       content_type="application/json")
         self.assertEqual(send(self.login("ag"), []).status_code, 403)              # only whoever was handed it
@@ -2140,25 +2140,25 @@ class AutoCheckLearning(SeededTestCase):
         run.refresh_from_db()
         self.assertEqual(("fb" in run.report, "feedback" in run.report), (False, False))
         self.Run.objects.filter(pk=run.pk).update(fb_read_at=None)
-        self.assertEqual(claim("1.5.2")["id"], run.pk)
+        self.assertEqual(claim("1.5.3")["id"], run.pk)
         ours = [{"t": x["t"], "text": x["text"], "ours": True} for x in posted]
         # QC hasn't looked yet: everything still there, nothing of theirs -> nothing to learn, keep reading
         self.assertFalse(send(qc, ours).json()["learnt"])
         run.refresh_from_db()
         self.assertEqual((run.fb_claim_by, run.report["fb"]["reads"], "feedback" in run.report), (None, 1, False))
-        self.assertIsNone(claim("1.5.2"))                                          # read today already
+        self.assertIsNone(claim("1.5.3"))                                          # read today already
         # QC dismissed the blur flag, deleted the pop one and agreed with the blacks one
         seen = [ours[0], {"t": 41, "text": "intended, dreamy shot", "ours": False}, ours[2],
                 {"t": 101, "text": "yes lift the blacks here", "ours": False}]
         self.Run.objects.filter(pk=run.pk).update(fb_read_at=now - timezone.timedelta(hours=21))
-        self.assertEqual(claim("1.5.2")["id"], run.pk)
+        self.assertEqual(claim("1.5.3")["id"], run.pk)
         self.assertFalse(send(qc, seen).json()["learnt"])                          # just changed: QC may not be done
         # a day later, unchanged: QC has finished with it -> learn now
         run.refresh_from_db()
         rep = run.report
         rep["fb"]["since"] = (now - timezone.timedelta(hours=21)).isoformat(timespec="seconds")
         self.Run.objects.filter(pk=run.pk).update(report=rep, fb_read_at=now - timezone.timedelta(hours=21))
-        self.assertEqual(claim("1.5.2")["id"], run.pk)
+        self.assertEqual(claim("1.5.3")["id"], run.pk)
         self.assertTrue(send(qc, seen).json()["learnt"])
         run.refresh_from_db()
         fb = run.report["feedback"]
@@ -2173,6 +2173,21 @@ class AutoCheckLearning(SeededTestCase):
         qc.post(f"/qc/autocheck/{run.pk}/update/", '{"type": "failed", "error": "x"}', content_type="application/json")
         run.refresh_from_db()
         self.assertEqual(run.status, "done")
+
+    def test_film_taken_off_frameio_isnt_opened_again(self):
+        import json
+        from ops.learning import needs_read
+        now = timezone.now()
+        run = self.Run.objects.create(project=self.p, v2_link="https://f.io/gone", status="done",
+                                      report={"posted": [{"t": 5, "text": "[Hygiene] x", "ok": True}]})
+        self.Run.objects.filter(pk=run.pk).update(finished_at=now - timezone.timedelta(days=2))
+        qc = self.login("qc")
+        self.assertEqual(qc.post("/qc/autocheck/claim/", {"helper": "1.5.3"}).json()["job"]["id"], run.pk)
+        qc.post(f"/qc/autocheck/{run.pk}/update/", json.dumps({"type": "feedback", "error": "gone: no longer there"}),
+                content_type="application/json")
+        run.refresh_from_db()
+        self.assertFalse(needs_read(run, now + timezone.timedelta(days=2)))
+        self.assertContains(qc.get(f"/qc/autocheck/{run.pk}/"), "no longer on Frame.io")
 
     def test_partial_reads_teach_nothing(self):
         """A check that only read the first few comments of the earlier version must not take the rest

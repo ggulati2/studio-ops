@@ -357,7 +357,7 @@ def needs_read(run, now=None):
     """Should a helper re-read the comments on the version this check posted on?"""
     now = now or timezone.now()
     rep = run.report or {}
-    if run.status != run.DONE or not run.finished_at or rep.get("feedback") or rep.get("repost"):
+    if run.status != run.DONE or not run.finished_at or rep.get("feedback") or rep.get("repost") or (rep.get("fb") or {}).get("gone"):
         return False
     if not any(p.get("ok") for p in rep.get("posted", [])):
         return False
@@ -369,6 +369,17 @@ def needs_read(run, now=None):
     # learnt, "feedback" is set; if it couldn't read every comment, the daily read still does it)
     return not type(run).objects.filter(project_id=run.project_id, event_id=run.event_id, v1_link=run.v2_link,
                                         status__in=[run.RUNNING, run.QUEUED]).exclude(pk=run.pk).exists()
+
+
+@transaction.atomic
+def film_gone(run):
+    """The film was taken off its Frame.io link: there are no comments left to read there."""
+    from .models import AutoCheckRun
+    run = AutoCheckRun.objects.select_for_update().get(pk=run.pk)
+    rep = dict(run.report or {})
+    rep["fb"] = {**(rep.get("fb") or {}), "gone": True}
+    run.report = rep
+    run.save(update_fields=["report", "updated"])
 
 
 @transaction.atomic

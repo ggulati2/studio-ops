@@ -45,18 +45,15 @@ async function fioComments() {
   for (var i = 0; i < 30 && !document.querySelector("[data-testid=comment-tab-container]"); i++) await sleep(500);
   await sleep(800);
   var got = {};
+  // a comment on a moment shows "00:01:02:03"; one on a stretch "00:01:02:03 - 00:04:05:06": use its start
+  var TC = /^(\d\d:\d\d:\d\d:\d\d)(\s*[-\u2013\u2014]\s*\d\d:\d\d:\d\d:\d\d)?$/;
+  var start = function (el) { var m = el && (el.textContent || "").trim().match(TC); return m ? m[1] : ""; };
   var grab = function () {
     document.querySelectorAll("[data-testid^=comment-cell-]").forEach(function (cell) {
       var id = cell.getAttribute("data-testid").replace("comment-cell-", "");
       if (got[id] && got[id].tc) return;           // seen half-loaded: look again
-      var tcEl = cell.querySelector("[data-testid=comment-prefix-timestamp]");
-      var tc = tcEl ? (tcEl.textContent || "").trim() : "";
-      if (!/^\d\d:\d\d:\d\d:\d\d$/.test(tc)) {
-        var leaf = Array.prototype.slice.call(cell.querySelectorAll("*")).find(function (e) {
-          return e.childElementCount === 0 && /^\d\d:\d\d:\d\d:\d\d$/.test((e.textContent || "").trim());
-        });
-        tc = leaf ? leaf.textContent.trim() : "";
-      }
+      var tc = start(cell.querySelector("[data-testid=comment-prefix-timestamp]"));
+      if (!tc) tc = start(Array.prototype.slice.call(cell.querySelectorAll("*")).find(function (e) { return start(e); }));
       var author = cell.querySelector("[data-testid=comment-author-name]");
       var num = ((cell.innerText || "").match(/#(\d+)/) || [])[1];
       var lines = (cell.innerText || "").split("\n").map(function (s) { return s.replace(/\ufeff/g, "").trim(); }).filter(Boolean);
@@ -64,7 +61,7 @@ async function fioComments() {
       var avatar = cell.querySelector("[data-testid=avatar-container]");
       var skip = [author ? author.textContent.trim() : "", avatar ? (avatar.innerText || "").trim() : "", tc, "Reply", "Edited"];
       var body = lines.filter(function (l) {
-        return skip.indexOf(l) < 0 && !/^#\d+$/.test(l) && !/^(\d+[smhdw]|Just now|\d+ ?(min|mins|hours?|days?) ago)$/i.test(l)
+        return skip.indexOf(l) < 0 && !TC.test(l) && !/^#\d+$/.test(l) && !/^(\d+[smhdw]|Just now|\d+ ?(min|mins|hours?|days?) ago)$/i.test(l)
           && !/^(Read|Seen|Viewed) by\b/i.test(l) && l.length > 1;
       }).join(" ").replace(/\s*(Read|Seen|Viewed) by [^.]*$/i, "");
       got[id] = {id: id, n: num ? +num : null, tc: tc, text: body, author: author ? author.textContent.trim() : ""};
@@ -84,6 +81,19 @@ async function fioComments() {
     }
   }
   return Object.keys(got).map(function (k) { return got[k]; }).filter(function (c) { return c.tc; });
+}
+
+/* Has the film been taken off this link (Frame.io shows "Empty Share")? Waits for the page to decide. */
+async function fioGone() {
+  for (var i = 0; i < 40; i++) {
+    if (document.querySelector("video")) return false;
+    if (/There are no assets available in this Share/i.test(document.body.innerText || "")) {
+      await new Promise(function (r) { setTimeout(r, 3000); });     // still empty a moment later: really gone
+      return !document.querySelector("video") && /There are no assets available in this Share/i.test(document.body.innerText || "");
+    }
+    await new Promise(function (r) { setTimeout(r, 500); });
+  }
+  return false;
 }
 
 /* How many comments the file has: Frame.io puts a dot on the timeline for each one, whether or not

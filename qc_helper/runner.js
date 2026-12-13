@@ -150,7 +150,7 @@
     }
     var maxFF = 0;
     comments.forEach(function (c) { maxFF = Math.max(maxFF, +c.tc.slice(9)); });
-    var fps = maxFF >= 25 ? 30 : 25;
+    var fps = maxFF >= 30 ? 60 : maxFF >= 25 ? 30 : 25;
     // every comment on the earlier version, ours marked: QC's notes and what's left of our flags teach Studio Ops
     report.seen = comments.map(function (c) {
       return {t: Math.round(AC.tcToSec(c.tc, fps) * 10) / 10, text: (c.text || "").slice(0, 300), ours: ours(c.text)};
@@ -464,7 +464,11 @@
     var tab = await openTab(job.v2, "The " + N);
     var comments = [];
     var all = null;
-    try { all = await readComments(tab); }
+    try {
+      // taken off Frame.io: nothing left to read, so Studio Ops stops asking (it looks for "gone:")
+      if (await inTab(tab, fioGone)) throw new Error("gone: the film is no longer on this Frame.io link.");
+      all = await readComments(tab);
+    }
     finally { chrome.tabs.remove(tab, function () { void chrome.runtime.lastError; }); }
     comments = all.comments;
     if (!all.complete) throw new Error("Only " + comments.length + " of " + all.total + " comments could be read on Frame.io.");
@@ -472,7 +476,7 @@
     if (!comments.length) throw new Error("Couldn't read the comments on Frame.io.");
     var maxFF = 0;
     comments.forEach(function (c) { maxFF = Math.max(maxFF, +c.tc.slice(9)); });
-    var fps = maxFF >= 25 ? 30 : 25;
+    var fps = maxFF >= 30 ? 60 : maxFF >= 25 ? 30 : 25;
     var seen = comments.map(function (c) {
       return {t: Math.round(AC.tcToSec(c.tc, fps) * 10) / 10, text: (c.text || "").slice(0, 300), ours: ours(c.text)};
     });
