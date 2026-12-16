@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db.models import Q
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from .models import (DayLog, EmployeeOfMonth, ExtraEntry, Holiday, Invoice, Profile, Project,
@@ -856,7 +856,7 @@ def _plan_spells(project, spells):
     made = short = 0
     covered = set()
     for s in spells:
-        a = max(s.start or project.start_date or today, today)
+        a = max(s.start or today, project.start_date or today, today)     # never before the film starts
         b = min(s.end or end_all, end_all)
         if a > b:
             continue
@@ -882,6 +882,86 @@ def _plan_spells(project, spells):
         if (e.user_id, e.date) not in covered:
             e.delete()
     return made, short
+
+
+PLAN_FIELDS = {"editor": "editor", "start_date": "start date", "deadline": "editor's deadline",
+               "agency_deadline": "agency's deadline"}
+
+
+def clear_plan(p, fields, by=None):
+    """Empty a film's plan so it can be planned again: any of PLAN_FIELDS, and always its Planner
+    days from today on (planned revisions too). Work already logged, past Planner days and who
+    edited it until now are history and stay. Returns what was there, for restore_plan (undo)."""
+    from .models import DelayReport, EditorSpell, PlanEntry
+    today = timezone.localdate()
+    iso = lambda d: d.isoformat() if d else None
+    with transaction.atomic():
+        p = Project.objects.select_for_update(of=("self",)).get(pk=p.pk)
+        spells = list(p.spells.order_by("id"))
+        ahead = PlanEntry.objects.filter(project=p, date__gte=today)
+        was = {"pk": p.pk, "editor": p.editor_id, "start_date": iso(p.start_date), "deadline": iso(p.deadline),
+               "agency_deadline": iso(p.agency_deadline), "original_deadline": iso(p.original_deadline),
+               "spells": [[s.user_id, iso(s.start), iso(s.end)] for s in spells],
+               "plan": [[e.user_id, iso(e.date), e.slot, e.label] for e in ahead], "delays": []}
+        ahead.delete()
+        if "editor" in fields:
+            # whoever worked on it keeps the days up to yesterday; anyone who never started is dropped
+            yesterday = today - timedelta(days=1)
+            if not spells and has_worked_on(p, p.editor_id):
+                EditorSpell.objects.create(project=p, user_id=p.editor_id, end=yesterday)
+            for s in spells:
+                if (s.start and s.start > yesterday) or not has_worked_on(p, s.user_id, s.start):
+                    s.delete()
+                elif s.end is None or s.end > yesterday:
+                    s.end = yesterday
+                    s.save(update_fields=["end"])
+            p.editor = None
+            p._editor_was = None                # the hand-over was settled just above
+        if "start_date" in fields:
+            p.start_date = None
+        if "agency_deadline" in fields:
+            p.agency_deadline = None
+        if "deadline" in fields:
+            p.deadline = p.original_deadline = None
+            # a delay waiting for a decision was about the old date
+            waiting = p.delays.filter(status=DelayReport.PENDING)
+            was["delays"] = list(waiting.values_list("pk", flat=True))
+            waiting.update(status=DelayReport.DECLINED, decided_by=by, decided_on=timezone.now(),
+                           founder_note="The film is being planned again")
+        p.save(update_fields=["editor", "start_date", "deadline", "agency_deadline", "original_deadline"])
+        was["after"] = [p.editor_id, iso(p.start_date), iso(p.deadline), iso(p.agency_deadline)]
+    return was
+
+
+def restore_plan(was):
+    """Undo clear_plan. Returns (film, Planner days that couldn't go back), or (film, None) when
+    the film has been planned again since."""
+    from .models import DelayReport, EditorSpell, PlanEntry
+    day = lambda v: date.fromisoformat(v) if v else None
+    iso = lambda d: d.isoformat() if d else None
+    with transaction.atomic():
+        p = Project.objects.select_for_update(of=("self",)).get(pk=was["pk"])
+        if [p.editor_id, iso(p.start_date), iso(p.deadline), iso(p.agency_deadline)] != was["after"] \
+                or PlanEntry.objects.filter(project=p, date__gte=timezone.localdate()).exists():
+            return p, None
+        for f in ("start_date", "deadline", "agency_deadline", "original_deadline"):
+            setattr(p, f, day(was[f]))
+        p.editor_id = p._editor_was = was["editor"]
+        p.save(update_fields=["editor", "start_date", "deadline", "agency_deadline", "original_deadline"])
+        p.spells.all().delete()
+        EditorSpell.objects.bulk_create([EditorSpell(project=p, user_id=u, start=day(a), end=day(b))
+                                         for u, a, b in was["spells"]])
+        lost = 0
+        for u, d, slot, label in was["plan"]:
+            taken = set(PlanEntry.objects.filter(user_id=u, date=d).values_list("slot", flat=True))
+            slot = next((x for x in (slot, 1, 2) if x not in taken), None)
+            if slot:
+                PlanEntry.objects.create(user_id=u, date=day(d), slot=slot, project=p, label=label)
+            else:
+                lost += 1
+        DelayReport.objects.filter(pk__in=was["delays"]).update(status=DelayReport.PENDING, decided_by=None,
+                                                                decided_on=None, founder_note="")
+    return p, lost
 
 
 def drive_options():

@@ -1320,6 +1320,13 @@ nav.seg.page-tabs{display:inline-flex;width:auto;max-width:100%}
 
 /* Projects: delete a film */
 .del-col{width:36px;text-align:right}
+/* Projects: "Clear plan" under a film's editor */
+.dc-del.plan-clear{width:max-content;margin-top:2px}
+.dc-del.plan-clear[open]{z-index:20}
+.scroll:has(tbody tr:nth-last-child(-n+3) .plan-clear[open]){padding-bottom:230px}   /* room for the box on the last rows */
+.plan-clear>summary{display:inline;width:auto;height:auto;padding:0 8px;border:0;background:none;font-size:var(--t-xs,12px);text-decoration:underline;text-underline-offset:2px;opacity:.65}
+.plan-clear>summary:hover{background:none;opacity:1}
+.dc-del.plan-clear .dc-del-pop{right:auto;left:0;top:24px;width:290px;border-color:var(--line);white-space:normal}
 .btn.danger-ghost{color:var(--bad)}
 .btn.danger-ghost:hover{background:var(--bad-bg);border-color:var(--bad-line)}
 .grp-form label.inline{display:flex;flex-direction:row;align-items:center;gap:6px}

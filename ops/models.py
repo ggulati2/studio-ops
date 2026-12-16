@@ -528,6 +528,12 @@ class Project(models.Model):
         return self.status not in (self.CLOSED, self.ON_HOLD)
 
     @property
+    def can_clear_plan(self):
+        """Not out yet, and something is set that could be cleared to plan it again."""
+        return (self.status not in (self.CLOSED, self.SENT_AGENCY)
+                and bool(self.editor_id or self.start_date or self.deadline or self.agency_deadline))
+
+    @property
     def source_label(self):
         """Where the footage is: a hard drive code, 'Cloud', or ''."""
         if self.drive_id:

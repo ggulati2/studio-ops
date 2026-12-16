@@ -8,7 +8,7 @@
   {% if p.client_revisions.exists %}<section class="card"><div class="title"><h2>Client revisions</h2>{% if p.first_delivered_on %}<span class="small muted">First delivered {{ p.first_delivered_on|date:"j M" }} · {{ p.timing_label }}</span>{% endif %}</div>
   {% for r in p.client_revisions.all %}<div class="card tight" style="box-shadow:none"><div class="title small"><b>Round {{ r.round }} · asked {{ r.requested_on|date:"j M" }}</b><span class="tag {% if r.completed_on %}ok{% else %}gold{% endif %}">{% if r.completed_on %}Sent {{ r.completed_on|date:"j M" }}{% else %}Due {{ r.due_date|date:"j M" }}{% endif %}</span></div><div class="small" style="white-space:pre-line">{{ r.changes }}</div></div>{% endfor %}
   </section>{% endif %}
-  {% if p.delays.exists or p.original_deadline %}<section class="card"><div class="title"><h2>Delays</h2>{% if p.original_deadline %}<span class="small muted">First deadline {{ p.original_deadline|date:"j M" }} · now {{ p.deadline|date:"j M" }}</span>{% endif %}</div>
+  {% if p.delays.exists or p.original_deadline %}<section class="card"><div class="title"><h2>Delays</h2>{% if p.original_deadline %}<span class="small muted">First deadline {{ p.original_deadline|date:"j M" }} · now {{ p.deadline|date:"j M"|default:"not set" }}</span>{% endif %}</div>
   <div class="scroll"><table><thead><tr><th>Reported</th><th>By</th><th>Reason</th><th>From → to</th><th>Status</th></tr></thead><tbody>
   {% for d in p.delays.all %}<tr><td>{{ d.reported_on|date:"j M" }}</td><td>{{ d.reported_by.profile.name|default:"—" }}</td><td>{{ d.get_reason_display }}{% if d.note %}<div class="small muted">{{ d.note }}</div>{% endif %}</td><td class="nowrap">{{ d.deadline_then|date:"j M" }} → {{ d.approved_date|default:d.proposed_date|date:"j M" }} <span class="small muted">(+{{ d.days_slip }}d)</span></td><td><span class="tag {% if d.status == 'approved' %}info{% elif d.status == 'declined' %}bad{% else %}warn{% endif %}">{{ d.get_status_display }}</span></td></tr>{% endfor %}
   </tbody></table></div></section>{% endif %}
@@ -22,6 +22,10 @@
     <section class="card"><h2>Review history</h2>
       {% for r in reviews %}<div class="small" style="border-top:1px solid var(--line2);padding-top:8px"><b style="color:{% if r.passed %}var(--ok){% else %}var(--bad){% endif %}">{{ r.get_kind_display }} · {% if r.passed %}passed{% else %}sent back{% endif %}</b> <span class="muted">{{ r.created|date:"j M, H:i" }} · {{ r.reviewer.profile.name }}</span>{% if r.issues %}<div>Issues: {{ r.issues|join:", " }}</div>{% endif %}{% if r.comments %}<div style="white-space:pre-line">{{ r.comments }}</div>{% endif %}</div>{% empty %}<span class="small muted">No reviews yet.</span>{% endfor %}
     </section>
+    {% if p.can_clear_plan %}<details class="card"><summary><b>Clear the plan</b></summary>
+      <form method="post" action="{% url 'project_clear_plan' p.pk %}" class="col-stack" style="gap:8px;margin-top:8px">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
+        {% include "founder/_clear_plan.html" %}
+        <button class="btn sm">Clear plan</button></form></details>{% endif %}
     <details class="card danger-zone"><summary><b>Delete this film</b></summary>
       <form method="post" action="{% url 'project_delete' p.pk %}" class="col-stack" style="gap:8px;margin-top:8px">{% csrf_token %}
         <span class="small">Removes {{ p }} for good.{% if delete_gone %} Also removed: {{ delete_gone|join:"; " }}.{% endif %}{% if delete_kept %} {{ delete_kept|join:"; "|capfirst }}.{% endif %} This can't be undone.</span>

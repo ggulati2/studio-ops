@@ -1,0 +1,6 @@
+{# What to clear on a film's plan. The Planner days from today always go. #}
+<span class="small muted">Takes it off the Planner from today and empties what you tick, so you can plan it again. Work already logged stays.</span>
+{% if p.editor_id %}<label class="small inline"><input type="checkbox" name="clear" value="editor" checked> Editor ({{ p.editor.profile.name }})</label>{% endif %}
+{% if p.start_date %}<label class="small inline"><input type="checkbox" name="clear" value="start_date" checked> Start date ({{ p.start_date|date:"j M" }})</label>{% endif %}
+{% if p.deadline %}<label class="small inline"><input type="checkbox" name="clear" value="deadline" checked> Editor's deadline ({{ p.deadline|date:"j M" }})</label>{% endif %}
+{% if p.agency_deadline %}<label class="small inline"><input type="checkbox" name="clear" value="agency_deadline"> Agency's deadline ({{ p.agency_deadline|date:"j M" }})</label>{% endif %}

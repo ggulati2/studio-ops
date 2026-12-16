@@ -26,7 +26,7 @@ from ..rbac import requires
 from ..services import team
 from .admin import project_filter
 
-__all__ = ["couple_block", "couple_action", "project_delete"]
+__all__ = ["couple_block", "couple_action", "project_delete", "project_clear_plan"]
 
 DONE = (Project.CLOSED, Project.SENT_AGENCY)
 INLINE_OPEN = 6          # a search that finds this many couples or fewer shows their films straight away
@@ -289,6 +289,57 @@ def project_delete(request, pk):
                              "remove": [f'tr[data-pk="{pk}"]'], "refresh": True})
     messages.success(request, msg)
     return redirect(S.safe_next(request, request.POST.get("next"), reverse("projects")))
+
+
+@requires("projects.manage")
+def project_clear_plan(request, pk):
+    """Empty one film's plan (editor, dates, Planner days ahead) so it can be planned again, or
+    undo that. Projects, the Planner and the editor's own pages all read the same film."""
+    from django.core import signing
+    from ..perf import clear
+    p = get_object_or_404(Project.objects.select_related("agency", "editor__profile"), pk=pk)
+    nxt = S.safe_next(request, request.POST.get("next"), reverse("projects"))
+    if request.method != "POST":
+        return redirect("project_edit", p.pk)
+    salt, undo = f"clear-plan-{p.pk}", None
+    if "restore" in request.POST:
+        try:
+            p, lost = S.restore_plan(signing.loads(request.POST["restore"], salt=salt, max_age=3600))
+        except signing.BadSignature:
+            say = [("error", "It's too late to undo that. Set the film's plan again by hand.")]
+        else:
+            if lost is None:
+                say = [("error", f"{p} has been planned again since, so nothing was undone.")]
+            else:
+                record(request, "project.plan_restore", str(p), "undo")
+                say = [("success", f"{p}: the plan is back as it was.")]
+                if lost:
+                    say.append(("warning", f"{lost} Planner day(s) couldn't go back: those days are full now."))
+    else:
+        fields = [f for f in S.PLAN_FIELDS if f in request.POST.getlist("clear")]
+        if not p.can_clear_plan:
+            say = [("error", f"{p}: there's no plan to clear" + (" (it has already been sent)." if p.status in DONE else "."))]
+        elif not fields:
+            say = [("error", "Tick what to clear.")]
+        else:
+            old = {"editor": p.editor.profile.name if p.editor_id else "", "start_date": p.start_date,
+                   "deadline": p.deadline, "agency_deadline": p.agency_deadline}
+            was = S.clear_plan(p, fields, request.user)
+            n = len(was["plan"])
+            names = [S.PLAN_FIELDS[f] for f in fields]
+            record(request, "project.plan_clear", str(p), "; ".join(f"{S.PLAN_FIELDS[f]}: {old[f] or 'not set'}" for f in fields)
+                   + f"; {n} Planner day(s)")
+            say = [("success", f"{p}: cleared the {', '.join(names)}"
+                    + (f" and {n} Planner day{'s' if n != 1 else ''}" if n else "") + ".")]
+            undo = {"restore": signing.dumps(was, salt=salt, compress=True), "next": nxt}
+    clear()
+    if _is_fetch(request):
+        bad = any(level == "error" for level, _ in say)
+        return JsonResponse({"ok": not bad, "messages": [{"level": l, "text": t} for l, t in say], "undo": undo,
+                             "undo_url": reverse("project_clear_plan", args=[p.pk]), "refresh": not bad})
+    for level, text in say:
+        getattr(messages, level)(request, text)
+    return redirect(nxt)
 
 
 @requires("projects.manage")
