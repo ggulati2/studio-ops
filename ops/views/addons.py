@@ -47,8 +47,8 @@ def addons(request):
         when = p.client.wedding_date if p.client_id and p.client.wedding_date else None
         couples.append({"label": name, "a": parts[0] if parts else name, "b": parts[1] if len(parts) > 1 else "",
                         "date": when.isoformat() if when else ""})
-    styles = [("monogram", "Monogram"), ("script", "Script signature"), ("classic", "Classic serif"),
-              ("modern", "Modern minimal"), ("seal", "Seal"), ("editorial", "Editorial")]
+    styles = [("film", "Film title"), ("script", "Script signature"), ("classic", "Classic serif"),
+              ("modern", "Modern minimal"), ("poster", "Movie poster"), ("editorial", "Editorial")]
     lib = A.library()
     return render(request, "team/addons.html", {"couples": couples[:12], "fonts_json": json.dumps(lib), "styles": styles,
                                                 "n_fonts": len(lib), "extra_tools": EXTRA_TOOLS})

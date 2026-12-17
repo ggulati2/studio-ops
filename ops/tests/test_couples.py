@@ -2526,7 +2526,7 @@ class AddonsNameDesigns(SeededTestCase):
         r = c.get("/addons/")
         self.assertContains(r, "Name design")
         self.assertContains(r, 'data-a="Ananya" data-b="Rohit" data-date="2026-12-12"')
-        for key in ("monogram", "script", "classic", "modern"):
+        for key in ("film", "script", "classic", "modern"):
             self.assertContains(r, f'data-card="{key}"')
         self.assertContains(r, "/static/addons.")
         self.assertContains(r, "GreatVibes-Regular")            # the fonts the downloads carry inside
@@ -2597,7 +2597,7 @@ class AddonsFontLibrary(SeededTestCase):
 
     def test_many_fonts_and_six_styles(self):
         r = self.login("pratik").get("/addons/")
-        for key in ("monogram", "script", "classic", "modern", "seal", "editorial"):
+        for key in ("film", "script", "classic", "modern", "poster", "editorial"):
             self.assertContains(r, f'data-card="{key}"')
         fonts = self.fonts_on_page()
         self.assertGreaterEqual(len(fonts), 45)
