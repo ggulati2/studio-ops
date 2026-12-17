@@ -2649,9 +2649,30 @@ def _cube(n=2, title="Warm"):
     return f'TITLE "{title}"\nLUT_3D_SIZE {n}\n' + "\n".join(rows) + "\n"
 
 
+class AddonsOnlyNameDesigns(SeededTestCase):
+    """Colour first round and Audio mix are off Addons: no tabs, and old links go to Name designs."""
+
+    def test_tools_are_gone(self):
+        for who in ("pratik", "nikhil"):
+            c = self.login(who)
+            r = c.get("/addons/")
+            self.assertContains(r, "data-namedesign")
+            for gone in ("Colour first round", "Audio mix", "/addons/colour/", "/addons/audio/"):
+                self.assertNotContains(r, gone)
+            for url in ("/addons/colour/", "/addons/audio/", "/addons/luts/", "/addons/luts/1/",
+                        "/addons/grade-panel/", "/addons/grade-panel/download/"):
+                self.assertRedirects(c.get(url), "/addons/")
+
+
 class AddonsColour(SeededTestCase):
     """Colour first round: the film is read in the browser; agency LUTs are kept for everyone;
-    the Premiere panel that applies the grade is a download."""
+    the Premiere panel that applies the grade is a download. Switched off for now (EXTRA_TOOLS)."""
+
+    def setUp(self):
+        from unittest.mock import patch
+        on = patch("ops.views.addons.EXTRA_TOOLS", True)
+        on.start()
+        self.addCleanup(on.stop)
 
     def test_page_and_tabs(self):
         c = self.login("pratik")

@@ -2,6 +2,7 @@
 Founders keep the font library fresh: switch fonts off, upload new ones."""
 import json
 import re
+from functools import wraps
 
 from django.conf import settings
 from django.contrib import messages
@@ -18,6 +19,17 @@ __all__ = ["addons", "addon_font", "addons_library", "addons_colour", "addon_lut
            "grade_panel", "grade_panel_zip"]
 
 MAX_FONT = 3 * 1024 * 1024
+# Colour first round (with its LUTs and Premiere panel) and Audio mix were taken off Addons in
+# December 2026. Their pages and saved LUTs are kept: True brings the tabs back.
+EXTRA_TOOLS = False
+
+
+def extra_tool(view):
+    """A page of a tool that's switched off: old links go to Name designs."""
+    @wraps(view)
+    def inner(request, *args, **kwargs):
+        return view(request, *args, **kwargs) if EXTRA_TOOLS else redirect("addons")
+    return inner
 
 
 @requires("addons.use")
@@ -39,7 +51,7 @@ def addons(request):
               ("modern", "Modern minimal"), ("seal", "Seal"), ("editorial", "Editorial")]
     lib = A.library()
     return render(request, "team/addons.html", {"couples": couples[:12], "fonts_json": json.dumps(lib), "styles": styles,
-                                                "n_fonts": len(lib)})
+                                                "n_fonts": len(lib), "extra_tools": EXTRA_TOOLS})
 
 
 @requires_any("addons.use", "addons.manage")
@@ -162,6 +174,7 @@ def _luts_json():
 
 
 @requires("addons.use")
+@extra_tool
 def addons_colour(request):
     """Colour first round: the editor drops in an exported teaser / trailer (it stays on their
     computer), picks an agency look (LUT), and gets a grade file the Red Wed Grade panel applies
@@ -172,6 +185,7 @@ def addons_colour(request):
 
 
 @requires("addons.use")
+@extra_tool
 def addon_luts(request):
     """Save a LUT for everyone (usually an agency's look)."""
     if request.method != "POST":
@@ -194,6 +208,7 @@ def addon_luts(request):
 
 
 @requires_any("addons.use", "addons.manage")
+@extra_tool
 def addon_lut(request, pk):
     """A saved LUT's .cube text; or remove it (whoever saved it, or a founder)."""
     lut = get_object_or_404(AddonLut, pk=pk)
@@ -209,6 +224,7 @@ def addon_lut(request, pk):
 
 
 @requires("addons.use")
+@extra_tool
 def addons_audio(request):
     """Audio mix: dialogue, music and SFX stems in (they stay on the computer), one mixed WAV out,
     and optionally a Premiere XML with the three tracks and the mix as keyframes."""
@@ -216,12 +232,14 @@ def addons_audio(request):
 
 
 @requires("addons.use")
+@extra_tool
 def grade_panel(request):
     """The Premiere panel: download and how to use it."""
     return render(request, "team/grade_panel.html", {"version": panel_version()})
 
 
 @requires("addons.use")
+@extra_tool
 def grade_panel_zip(request):
     import io
     import zipfile
